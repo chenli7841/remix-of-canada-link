@@ -35,6 +35,11 @@ try {
  ('${id(15)}','${id(2)}',null,null,null,null,'in_transit','W15');
  insert into receiving_scans select '${id(1)}','waybill',id from waybills where waybill_no<>'W12';`);
  await db.exec(fs.readFileSync('supabase/migrations/20261109120000_receiving_multiple_batches.sql','utf8'));
+ // Exercise snapshot refresh in the same receiving transaction, including rollback.
+ await db.exec(`alter table waybills add column created_at timestamptz default now();
+ alter table tracking_events add column id uuid default gen_random_uuid();
+ create table order_tracking_snapshots(kind text,parent_id uuid,primary_waybill_id uuid,events jsonb,updated_at timestamptz default now(),primary key(kind,parent_id));`);
+ await db.exec(fs.readFileSync('supabase/migrations/20261129160000_tracking_snapshot_bulk_refresh.sql','utf8'));
  await assert.rejects(db.query(call(1,98)),/没有收货操作权限/);
  await assert.rejects(db.query(call(1,99,77)),/匹配批次已变化/);
  // Any failure rolls back statuses, logs, shipment rows and receiving confirmation.
