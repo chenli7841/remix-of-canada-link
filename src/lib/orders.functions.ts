@@ -15,6 +15,7 @@ import { effectiveWaybillInsurance } from "./insurance.server";
 import { normalizeHsCodeForStorage } from "./hs-code-format";
 import { createServerFn } from "@tanstack/react-start";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
+import { reportedWaybillVolumeM3 } from './waybill-volume';
 import {
   recordWecomDailyBatchPrice,
   removeWecomDailyBatchPrice,
@@ -1558,10 +1559,7 @@ export async function computeBatchFeeSummary(admin: any, batchId: string) {
 
   function wbWV(w: any) {
     const wt = Number(w.weight_kg ?? 0);
-    const L = Number(w.length_cm ?? 0),
-      W = Number(w.width_cm ?? 0),
-      H = Number(w.height_cm ?? 0);
-    const vol = L && W && H ? (L * W * H) / 1_000_000 : 0;
+    const vol = reportedWaybillVolumeM3(w);
     return { w: wt, v: vol };
   }
   function wbFreight(w: any): number { return allocatedFreight.get(w.id)?.freight_cad ?? 0; }

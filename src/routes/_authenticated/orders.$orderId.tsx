@@ -129,13 +129,14 @@ function OrderDetailPage() {
 
   const waybillNos = waybills.map((w) => w.waybill_no).filter(Boolean);
   const totalWeight = waybills.reduce((a, w) => a + Number(w.weight_kg ?? 0), 0);
-  const totalVolume = waybills.reduce((a, w) => {
+  const measuredVolume = waybills.reduce((a, w) => {
     const l = Number(w.length_cm ?? 0),
       wd = Number(w.width_cm ?? 0),
       h = Number(w.height_cm ?? 0);
     return a + (l && wd && h ? (l * wd * h) / 1_000_000 : 0);
   }, 0);
   const savedFees = (order as any).freight_snapshot;
+  const totalVolume = savedFees?.billing_volume_m3 != null ? Number(savedFees.billing_volume_m3) : measuredVolume;
   const shipFee = Number(order.shipping_cny ?? 0);
   const shipCad = Number(savedFees?.freight_cad ?? cnyToCad(shipFee));
   const insuranceCad = Number(savedFees?.insurance_cad ?? cnyToCad(Number(order.insurance_cny ?? 0)));

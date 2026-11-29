@@ -310,7 +310,7 @@ function FwDetail() {
               </div>
               <div>
                 <label className="text-[10px] uppercase text-slate-500">总体积 m³（汇总）</label>
-                <input readOnly value={previewData ? (previewData.total_volume_cm3 / 1e6).toFixed(4) : "—"}
+                <input readOnly value={snap?.billing_volume_m3 != null ? Number(snap.billing_volume_m3).toFixed(4) : previewData ? (previewData.total_volume_cm3 / 1e6).toFixed(4) : "—"}
                   className="w-full cursor-not-allowed rounded-md border border-white/10 bg-white/[0.03] px-2 py-1.5 text-xs text-slate-300"/>
               </div>
             </div>
@@ -357,6 +357,7 @@ function FwDetail() {
       {snap && (
         <Card title="当前运费快照">
           <ConsolidatedFreightNotice id={id} />
+          {snap.billing_volume_m3 != null && <p className="mb-3 text-sm text-emerald-300">本订单核定体积：{snap.billing_volume_m3} CBM × {fmtCAD(snap.volume_rate_cad)} / CBM = {fmtCAD(snap.freight_cad)}（实测尺寸保留）</p>}
           <div className="grid gap-2 text-xs sm:grid-cols-3 md:grid-cols-6">
             <div><div className="text-slate-500">实重</div><div>{snap.actual_weight} kg</div></div>
             <div><div className="text-slate-500">体积重</div><div>{snap.volumetric_weight} kg</div></div>
