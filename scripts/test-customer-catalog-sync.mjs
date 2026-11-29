@@ -1,0 +1,37 @@
+import {PGlite} from '../outputs/db-test-runtime/node_modules/@electric-sql/pglite/dist/index.js';
+import fs from 'node:fs';
+import assert from 'node:assert/strict';
+const db=new PGlite();
+try {
+await db.exec(`create table my_items(id uuid primary key default gen_random_uuid(),user_id uuid,name text,hs_code text not null,sku text,declared_value_cad numeric,inner_qty int,material text,origin text,brand text,mfn_rate numeric,gst_rate numeric,sima_involved boolean,created_at timestamptz default now());
+create table forwarding_orders(id uuid primary key,user_id uuid,route_code text);
+create table forwarding_items(id uuid primary key default gen_random_uuid(),forwarding_id uuid,name text,hs_code text,extras jsonb default '{}',unit_price_cad numeric default 0,inner_qty int,material text,origin text,brand text);
+create table hs_codes(id uuid primary key default gen_random_uuid(),hs_code text,name_zh text,name_en text,aliases text[] default '{}',is_active boolean default true,mfn_rate numeric,gst_rate numeric,sima_involved boolean);
+insert into hs_codes(hs_code,name_zh,mfn_rate,gst_rate) values('4419.90.00.00','木制餐具',.06,.05),('3924.10.00.00','塑料餐具',.065,.05);
+insert into forwarding_orders values('00000000-0000-0000-0000-000000000001','00000000-0000-0000-0000-000000000011','TY'),('00000000-0000-0000-0000-000000000002','00000000-0000-0000-0000-000000000012','TY'),('00000000-0000-0000-0000-000000000003','00000000-0000-0000-0000-000000000011','HP');`);
+await db.exec(fs.readFileSync('supabase/migrations/20261129200000_customer_catalog_sync.sql','utf8'));
+const add=async(order,name='外卖盒')=>db.query(`insert into forwarding_items(forwarding_id,name,extras) values($1,$2,'{"hscode":"4419900000"}') returning *`,[order,name]);
+const order='00000000-0000-0000-0000-000000000001';
+const first=(await add(order)).rows[0];await add(order);
+assert.equal((await db.query('select count(*)::int n from my_items')).rows[0].n,1,'duplicate submissions reuse catalog');
+await add('00000000-0000-0000-0000-000000000002');
+assert.equal((await db.query('select count(*)::int n from my_items')).rows[0].n,2,'customer isolation');
+await add('00000000-0000-0000-0000-000000000003','普通线路');
+assert.equal((await db.query('select count(*)::int n from my_items')).rows[0].n,2,'non-commercial excluded');
+await db.query('update my_items set name_en=$1 where id=$2',['Takeout box',first.catalog_item_id]);
+assert.ok((await db.query("select aliases from hs_codes where hs_code='4419.90.00.00'")).rows[0].aliases.includes('Takeout box'));
+await db.query('update forwarding_items set hs_code=$1 where id=$2',['3924.10.00.00',first.id]);
+const catalog=(await db.query('select * from my_items where id=$1',[first.catalog_item_id])).rows[0];
+assert.equal(catalog.hs_code,'3924.10.00.00');assert.equal(Number(catalog.mfn_rate),.065);
+assert.ok(catalog.hs_alias_conflicts.includes('外卖盒'),'conflicting global alias is surfaced');
+assert.equal((await db.query('select hs_code from my_items where id<>$1',[first.catalog_item_id])).rows[0].hs_code,'4419.90.00.00','other customer unaffected');
+const otherId=(await db.query('select id from my_items where id<>$1',[first.catalog_item_id])).rows[0].id;
+await db.query('update forwarding_items set catalog_item_id=$1 where id=$2',[otherId,first.id]);
+assert.equal((await db.query('select catalog_item_id from forwarding_items where id=$1',[first.id])).rows[0].catalog_item_id,first.catalog_item_id,'cannot bind another customer catalog');
+await db.query('update my_items set name_en=$1,hs_code=$2 where id=$3',['Unknown classification','123',first.catalog_item_id]);
+assert.equal((await db.query("select count(*)::int n from hs_codes where aliases @> array['Unknown classification']")).rows[0].n,0,'incomplete code does not teach an alias');
+assert.equal(Number((await db.query("select mfn_rate from hs_codes where hs_code='4419.90.00.00'")).rows[0].mfn_rate),.06,'official tax rates unchanged');
+await db.exec('begin');await add(order,'回滚测试');await db.exec('rollback');
+assert.equal((await db.query("select count(*)::int n from my_items where name='回滚测试'")).rows[0].n,0,'atomic with order');
+console.log('PASS: catalog creation, deduplication, customer/route isolation, bilingual aliases, HS sync, conflict reporting, rollback');
+} finally {await db.close();}

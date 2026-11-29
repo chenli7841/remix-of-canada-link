@@ -796,12 +796,12 @@ function BatchesTab({ userId }: { userId: string }) {
   const [paying, setPaying] = useState<string | null>(null);
   const [msg, setMsg] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
 
-  const pay = async (batchId: string, batchNo: string, amountCad: number) => {
+  const pay = async (batchId: string, batchNo: string, amountCad: number, billingScope: "standard" | "commercial") => {
     if (!confirm(`确认代客户从其钱包支付 CA$${amountCad.toFixed(2)} 给批次 ${batchNo}？`)) return;
-    setPaying(batchId);
+    setPaying(`${batchId}::${billingScope}`);
     setMsg(null);
     try {
-      const r: any = await doPay({ data: { batchId, userId, amountCad } });
+      const r: any = await doPay({ data: { batchId, userId, amountCad, billingScope } });
       if (!r?.ok) {
         // deductWalletForBatch 现在会原样透传 settleBatchForCustomer 的失败原因（不再
         // throw 内部代码字符串），这里对应给出人话——尤其 no_orders_for_customer /
@@ -853,7 +853,7 @@ function BatchesTab({ userId }: { userId: string }) {
         batches.map((b: any) => {
           const [zh, cls] = BATCH_STATUS_LABEL[b.status] ?? [b.status, "bg-white/5 text-slate-400"];
           return (
-            <div key={b.batch_id} className="overflow-hidden rounded-2xl border border-white/5 bg-white/[0.03]">
+            <div key={b.billing_key} className="overflow-hidden rounded-2xl border border-white/5 bg-white/[0.03]">
               <header
                 className={`flex flex-wrap items-center gap-3 border-b border-white/5 px-5 py-3 ${b.is_paid ? "bg-emerald-500/5" : "bg-white/[0.02]"}`}
               >
@@ -862,7 +862,7 @@ function BatchesTab({ userId }: { userId: string }) {
                 </span>
                 <div className="min-w-0">
                   <div className="flex items-center gap-2">
-                    <span className="font-display text-sm font-bold text-slate-100">{b.batch_no}</span>
+                    <span className="font-display text-sm font-bold text-slate-100">{b.batch_no} · {b.billing_scope === "commercial" ? "商业线路账单" : "普通线路账单"}</span>
                     <span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${cls}`}>{zh}</span>
                     {b.is_paid ? (
                       <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-300">
@@ -927,11 +927,11 @@ function BatchesTab({ userId }: { userId: string }) {
                     </span>
                   </div>
                   <button
-                    disabled={paying === b.batch_id}
-                    onClick={() => pay(b.batch_id, b.batch_no, b.subtotal_cad)}
+                    disabled={paying === b.billing_key}
+                    onClick={() => pay(b.batch_id, b.batch_no, b.subtotal_cad, b.billing_scope)}
                     className="ml-auto inline-flex items-center gap-2 rounded-full bg-brand px-4 py-2 text-xs font-semibold text-white hover:bg-brand/90 disabled:opacity-50"
                   >
-                    {paying === b.batch_id ? (
+                    {paying === b.billing_key ? (
                       <Loader2 className="h-3.5 w-3.5 animate-spin" />
                     ) : (
                       <CreditCard className="h-3.5 w-3.5" />

@@ -1,3 +1,4 @@
+import { billingScopeLabel, type BillingScope } from './billing-scope';
 const TORONTO_TIME_ZONE = "America/Toronto";
 
 /** Called only after staff confirms that a recharge was unsuccessful. */
@@ -512,6 +513,7 @@ export async function recordWecomDailyBatchPrice(
   admin: any,
   batchId: string,
   customerCode: string,
+  billingScope: BillingScope = 'standard',
 ) {
   const serviceDate = nextTorontoSendDate();
   const [{ data: batch, error: batchError }, { data: settlement, error: settlementError }] =
@@ -521,7 +523,7 @@ export async function recordWecomDailyBatchPrice(
         .from("batch_settlements")
         .select("subtotal_cad,is_paid,confirmed")
         .eq("batch_id", batchId)
-        .eq("customer_code", customerCode)
+        .eq("customer_code", customerCode).eq("billing_scope", billingScope)
         .maybeSingle(),
     ]);
   if (batchError) throw new Error(`读取批次名称失败: ${batchError.message}`);
@@ -529,18 +531,21 @@ export async function recordWecomDailyBatchPrice(
   if (!settlement?.confirmed) throw new Error("价格尚未确认，不能生成微信预发送信息");
   if (settlement.is_paid) return { recorded: 0, skipped: "paid" as const };
 
-  const eventKey = `batch_price:${batchId}:${customerCode}:${serviceDate}`;
+  const legacy = await admin.from('wecom_daily_notification_events').delete().eq('event_key', `batch_price:${batchId}:${customerCode}:${serviceDate}`);
+  if(legacy.error) throw new Error(legacy.error.message);
+  const eventKey = `batch_price:${batchId}:${customerCode}:${billingScope}:${serviceDate}`;
   const { error } = await admin.from("wecom_daily_notification_events").upsert(
     {
       service_date: serviceDate,
       customer_code: customerCode,
       category: "batch_price",
       source_type: "batch",
-      source_id: `${batchId}:${customerCode}:${serviceDate}`,
+      source_id: `${batchId}:${customerCode}:${billingScope}:${serviceDate}`,
       event_key: eventKey,
       payload: {
         batchId,
-        batchName: String(batch?.display_name ?? batch?.batch_no ?? batchId),
+        batchName: `${batch?.display_name ?? batch?.batch_no ?? batchId} · ${billingScopeLabel(billingScope)}`,
+        billingScope,
         totalFeeCad: Number(settlement.subtotal_cad ?? 0),
       },
       occurred_at: new Date().toISOString(),
@@ -557,9 +562,10 @@ export async function removeWecomDailyBatchPrice(
   admin: any,
   batchId: string,
   customerCode: string,
+  billingScope: BillingScope = 'standard',
 ) {
   const serviceDate = nextTorontoSendDate();
-  const eventKey = `batch_price:${batchId}:${customerCode}:${serviceDate}`;
+  const eventKey = `batch_price:${batchId}:${customerCode}:${billingScope}:${serviceDate}`;
   const { error } = await admin
     .from("wecom_daily_notification_events")
     .delete()

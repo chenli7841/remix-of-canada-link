@@ -1,3 +1,5 @@
+import { groupBillingDisplay } from './billing-display';
+import { billingScopeOfRoute, billingKey, validBillingScope, type BillingScope } from './billing-scope';
 import { readAllFeeRows, billingContainerRouteIds, savedFreightRate } from "./fee-query";
 import { measuredFreight } from "./measured-freight";
 import { allocateContainerFreight } from "./freight-allocation";
@@ -98,15 +100,18 @@ async function getOperatorName(admin: any, userId: string): Promise<string> {
 }
 
 // 批次账单冻结：客户已确认价格后，批次内的费用改动一律拒绝——必须先"取消确认"。
-export async function assertBatchCustomerNotConfirmed(admin: any, batchId: string, customerCode: string) {
+export async function assertBatchCustomerNotConfirmed(admin: any, batchId: string, customerCode: string, billingScope?: BillingScope) {
   if (!customerCode) return;
-  const { data } = await admin
+  let q = admin
     .from("batch_settlements")
     .select("confirmed")
     .eq("batch_id", batchId)
     .eq("customer_code", customerCode)
-    .maybeSingle();
-  if ((data as any)?.confirmed) {
+;
+  if (billingScope) q = q.eq("billing_scope", billingScope);
+  const {data,error} = await q;
+  if(error) throw new Error(error.message);
+  if (data?.some((r: any) => r.confirmed)) {
     throw new Error(`客户 ${customerCode} 的价格已确认，账单已冻结。请先在「按客户号账单」里取消确认，再修改费用。`);
   }
 }
@@ -491,13 +496,16 @@ async function renameInWaybillItemsSummary(admin: any, forwardingId: string, old
 }
 
 async function recomputeForwardingAfterItemChange(admin: any, forwardingId: string) {
-  try {
-    const { persistWaybillItemsForParent } = await import("./duty.server");
-    await persistWaybillItemsForParent(admin, { forwarding_id: forwardingId });
-  } catch (e) {
-    console.error("persistWaybillItemsForParent failed (forwarding item change)", e);
-  }
+  const { persistWaybillItemsForParent } = await import("./duty.server");
+  await persistWaybillItemsForParent(admin, { forwarding_id: forwardingId });
   await recomputeForwardingTotal(admin, forwardingId);
+  const {data: parent,error} = await admin.from('forwarding_orders').select('customer_code').eq('id',forwardingId).single();
+  if(error) throw new Error(error.message);
+  const wbs = await selectByIds(admin,'waybills','id','forwarding_id',[forwardingId]);
+  for(const bid of await resolveWaybillBatchIds(admin,wbs.map(w=>w.id))) {
+    const refreshed = await refreshBatchSettlementsForCustomer(admin,bid,parent.customer_code);
+    if(!refreshed.ok) throw new Error(refreshed.error ?? '商品已保存，但批次费用重算失败，请重试');
+  }
 }
 
 export const updateForwardingItem = createServerFn({ method: "POST" })
@@ -514,6 +522,19 @@ export const updateForwardingItem = createServerFn({ method: "POST" })
     if (!before) throw new Error("物品不存在");
     const patch = buildFwdItemPatch(data.patch);
     if (Object.keys(patch).length === 0) return { ok: true };
+    if (patch.hs_code) {
+      const {data: parent,error: parentError} = await supabaseAdmin.from('forwarding_orders').select('customer_code,route_code').eq('id',before.forwarding_id).single();
+      if(parentError) throw new Error(parentError.message);
+      if(billingScopeOfRoute(parent.route_code)==='commercial') {
+        const wbs=await selectByIds(supabaseAdmin,'waybills','id','forwarding_id',[before.forwarding_id]);
+        const batchIds=await resolveWaybillBatchIds(supabaseAdmin,wbs.map(w=>w.id));
+        if(batchIds.length){
+          const {applyBatchItemHs}=await import('./batch-item-hs.functions');
+          if(!parent.customer_code) throw new Error('该订单没有客户号，请先补齐');
+          return applyBatchItemHs(supabaseAdmin,context.userId,{batchId:batchIds[0],customerCode:parent.customer_code,name:before.name,hsCode:patch.hs_code,billingScope:'commercial'},{id:data.itemId,patch});
+        }
+      }
+    }
     const { error } = await supabaseAdmin.from("forwarding_items").update(patch).eq("id", data.itemId);
     if (error) throw new Error(error.message);
     if (patch.name && patch.name !== (before as any).name) {
@@ -1584,13 +1605,13 @@ export async function computeBatchFeeSummary(admin: any, batchId: string) {
     selectByIds(admin, "surcharges", "waybill_id, amount_cny", "waybill_id", allWbIds, (q) => q.eq("scope", "waybill")),
     selectByIds(admin, "surcharges", "carton_id, amount_cny", "carton_id", allCartonIdsAll, (q) => q.eq("scope", "carton")),
     selectByIds(admin, "surcharges", "pallet_id, amount_cny", "pallet_id", palletIds, (q) => q.eq("scope", "pallet")),
-    admin.from("surcharges").select("customer_code, amount_cny, note").eq("scope", "batch").eq("batch_id", batchId),
-    admin.from("batch_settlements").select("customer_code, confirmed, confirmed_at, fee_breakdown, subtotal_cad, is_paid").eq("batch_id", batchId),
+    admin.from("surcharges").select("customer_code, amount_cny, note, billing_scope").eq("scope", "batch").eq("batch_id", batchId),
+    admin.from("batch_settlements").select("customer_code, billing_scope, confirmed, confirmed_at, fee_breakdown, subtotal_cad, is_paid").eq("batch_id", batchId),
   ]);
   for (const result of [scBtR, settleR]) if (result.error) throw new Error(`批次费用数据读取失败：${result.error.message}`);
   const confirmedByCustomer = new Map<string, { confirmed: boolean; confirmed_at: string | null }>();
   for (const s of ((settleR as any).data ?? []) as any[])
-    confirmedByCustomer.set(s.customer_code, { confirmed: !!s.confirmed, confirmed_at: s.confirmed_at ?? null });
+    confirmedByCustomer.set(billingKey(s.customer_code, validBillingScope(s.billing_scope)), { confirmed: !!s.confirmed, confirmed_at: s.confirmed_at ?? null });
   for (const s of scWb)
     surchargeMap.waybill.set(s.waybill_id, (surchargeMap.waybill.get(s.waybill_id) ?? 0) + Number(s.amount_cny ?? 0));
   for (const s of scCt)
@@ -1600,7 +1621,7 @@ export async function computeBatchFeeSummary(admin: any, batchId: string) {
   for (const s of ((scBtR as any).data ?? []) as any[]) {
     const amt = Number(s.amount_cny ?? 0);
     const note: string = s.note ?? "";
-    const code: string | null = s.customer_code ?? null;
+    const code: string | null = s.customer_code ? billingKey(s.customer_code, validBillingScope(s.billing_scope)) : null;
     if (code && note.startsWith("[inspection]")) {
       inspectionByCustomer.set(code, (inspectionByCustomer.get(code) ?? 0) + amt);
       continue;
@@ -1812,8 +1833,8 @@ export async function computeBatchFeeSummary(admin: any, batchId: string) {
         delivery_suggested: 0,
         delivery_note: null,
         warnings: [],
-        confirmed: code ? (confirmedByCustomer.get(code)?.confirmed ?? false) : false,
-        confirmed_at: code ? (confirmedByCustomer.get(code)?.confirmed_at ?? null) : null,
+        confirmed: code ? (confirmedByCustomer.get(billingKey(code, billingScopeOfRoute(routeCode)))?.confirmed ?? false) : false,
+        confirmed_at: code ? (confirmedByCustomer.get(billingKey(code, billingScopeOfRoute(routeCode)))?.confirmed_at ?? null) : null,
         weight_kg: 0,
         volume_m3: 0,
         waybills: [],
@@ -1924,9 +1945,9 @@ export async function computeBatchFeeSummary(admin: any, batchId: string) {
   // Batch-level surcharges by customer
   for (const [code, amt] of surchargeMap.batchByCustomer) {
     const routeBuckets = [...buckets.values()]
-      .filter((b) => b.customer_code === code)
+      .filter((b) => b.customer_code && billingKey(b.customer_code, billingScopeOfRoute(b.route_code)) === code)
       .sort((a, b) => (a.route_code ?? "").localeCompare(b.route_code ?? ""));
-    const target = routeBuckets[0] ?? bucket(code, null);
+    const target = routeBuckets[0] ?? bucket(code.split("::")[0], code.endsWith("::commercial") ? "TY" : null);
     target.surcharge += amt;
     if (amt !== 0) {
       target.surcharge_sources++;
@@ -1941,9 +1962,9 @@ export async function computeBatchFeeSummary(admin: any, batchId: string) {
   // 检查费 / 派送费（批次级、按客户，挂在该客户的第一个线路分组上）
   function firstBucketOf(code: string) {
     const rb = [...buckets.values()]
-      .filter((b) => b.customer_code === code)
+      .filter((b) => b.customer_code && billingKey(b.customer_code, billingScopeOfRoute(b.route_code)) === code)
       .sort((a, b) => (a.route_code ?? "").localeCompare(b.route_code ?? ""));
-    return rb[0] ?? bucket(code, null);
+    return rb[0] ?? bucket(code.split("::")[0], code.endsWith("::commercial") ? "TY" : null);
   }
   for (const [code, amt] of inspectionByCustomer) firstBucketOf(code).inspection += amt;
   for (const [code, amt] of deliveryByCustomer) firstBucketOf(code).delivery += amt;
@@ -2221,7 +2242,7 @@ export async function computeBatchFeeSummary(admin: any, batchId: string) {
         }
       }
       // 未手工保存过派送费时，默认采用建议值（与结算抽屉的「实际扣款」保持一致）
-      if (!deliveryByCustomer.has(b.customer_code) && b.delivery === 0 && b.delivery_suggested > 0) {
+      if (!deliveryByCustomer.has(billingKey(b.customer_code, billingScopeOfRoute(b.route_code))) && b.delivery === 0 && b.delivery_suggested > 0) {
         b.delivery = b.delivery_suggested;
       }
 
@@ -2366,6 +2387,7 @@ export async function computeBatchFeeSummary(admin: any, batchId: string) {
         delivery_suggested_cad: +b.delivery_suggested.toFixed(2),
         delivery_note: b.delivery_note,
         warnings: b.warnings,
+        billing_scope: billingScopeOfRoute(b.route_code),
         price_confirmed: b.confirmed,
         price_confirmed_at: b.confirmed_at,
         subtotal_cad: subtotal,
@@ -2390,7 +2412,7 @@ export async function computeBatchFeeSummary(admin: any, batchId: string) {
 
   // Confirmed displays use the exact saved invoice breakdown, never live recalculation.
   for (const row of per_customer) {
-    const stored = (settleR.data ?? []).find((st: any) => st.customer_code === row.customer_code && st.confirmed && st.fee_breakdown?.billing_version === 2);
+    const stored = (settleR.data ?? []).find((st: any) => st.customer_code === row.customer_code && st.billing_scope === row.billing_scope && st.confirmed && st.fee_breakdown?.billing_version === 2);
     const saved = stored?.fee_breakdown?.per_route?.find((p: any) => p.group_key === row.group_key);
     if (stored && !saved) throw new Error(`客户 ${row.customer_code}：批次结构与已确认账单不一致，请取消确认后重新核对`);
     if (saved) {
@@ -2522,7 +2544,10 @@ function aggregateSettlementBuckets(perCustomer: any[]): Map<string, any> {
       关税: p.fee_customs_cad, 保费: p.fee_insurance_cad, 清关费: p.fee_clearance_cad,
       附加费: p.fee_surcharge_cad, 派送费: p.fee_delivery_cad, 检查费: p.fee_inspection_cad,
     });
-    const agg = byCustomer.get(code) ?? {
+    const scope = billingScopeOfRoute(p.route_code);
+    const key = billingKey(code, scope);
+    const agg = byCustomer.get(key) ?? {
+      customer_code: code, billing_scope: scope,
       subtotal_cad: 0,
       waybill_count: 0,
       carton_count: 0,
@@ -2545,6 +2570,7 @@ function aggregateSettlementBuckets(perCustomer: any[]): Map<string, any> {
     // 只留展示需要的精简字段，不落库 waybills/cartons/items 等重嵌套数组
     agg.buckets.push({
       customer_code: p.customer_code ?? null,
+      billing_scope: scope,
       customer_name: p.customer_name ?? null,
       route_code: p.route_code ?? null,
       route_id: p.route_id ?? null,
@@ -2586,7 +2612,7 @@ function aggregateSettlementBuckets(perCustomer: any[]): Map<string, any> {
       })),
       unmatched_hs_names: p.unmatched_hs_names ?? [],
     });
-    byCustomer.set(code, agg);
+    byCustomer.set(key, agg);
   }
   return byCustomer;
 }
@@ -2595,7 +2621,8 @@ function settlementRowFor(batchId: string, customerCode: string, agg: any, nowIs
   assertBatchWeightSnapshot(customerCode, agg.buckets);
   return {
     batch_id: batchId,
-    customer_code: customerCode,
+    customer_code: agg.customer_code ?? customerCode,
+    billing_scope: agg.billing_scope,
     subtotal_cad: +Number(agg.subtotal_cad).toFixed(2),
     waybill_count: agg.waybill_count,
     carton_count: agg.carton_count,
@@ -2627,7 +2654,7 @@ export async function refreshBatchSettlements(admin: any, batchId: string, summa
   }
   const { error } = await admin
     .from("batch_settlements")
-    .upsert(rows, { onConflict: "batch_id,customer_code" });
+    .upsert(rows, { onConflict: "batch_id,customer_code,billing_scope" });
   if (error) throw new Error(error.message);
   // 快照已是最新，清掉"费用已变动"标记
   await admin.from("batches").update({ fees_dirty_at: null }).eq("id", batchId);
@@ -2646,31 +2673,21 @@ export async function refreshBatchSettlementsForCustomer(
 ): Promise<{ ok: boolean; error?: string; skippedConfirmed?: boolean }> {
   if (!customerCode) return { ok: false, error: "missing customer_code" };
   try {
-    const {data: locked, error: lockError} = await admin.from("batch_settlements").select("confirmed").eq("batch_id",batchId).eq("customer_code",customerCode).maybeSingle();
+    const {data: locks, error: lockError} = await admin.from("batch_settlements").select("confirmed,billing_scope").eq("batch_id",batchId).eq("customer_code",customerCode);
     if(lockError) throw new Error(lockError.message);
-    if(locked?.confirmed) return {ok:true, skippedConfirmed:true};
-    const s = summary ?? (await computeBatchFeeSummary(admin, batchId));
-    const byCustomer = aggregateSettlementBuckets((s?.per_customer ?? []) as any[]);
-    const agg = byCustomer.get(customerCode);
-    const nowIso = new Date().toISOString();
-    const row = agg
-      ? settlementRowFor(batchId, customerCode, agg, nowIso)
-      : {
-          // 该客户在本批已没有费用行了（运单全部移出等）——仍要写一条，避免客户端继续看到旧金额
-          batch_id: batchId,
-          customer_code: customerCode,
-          subtotal_cad: 0,
-          waybill_count: 0,
-          carton_count: 0,
-          pallet_count: 0,
-          route_codes: null,
-          is_paid: false,
-          fee_breakdown: { per_route: [], snapshot_at: nowIso },
-          snapshot_at: nowIso,
-          calc_version: 1,
-        };
-    const { error } = await admin.from("batch_settlements").upsert([row], { onConflict: "batch_id,customer_code" });
-    if (error) return { ok: false, error: error.message };
+    const s = summary ?? await computeBatchFeeSummary(admin, batchId);
+    const groups = aggregateSettlementBuckets(s.per_customer.filter((p: any) => p.customer_code === customerCode));
+    const rows: any[] = [];
+    for (const scope of ['standard','commercial'] as BillingScope[]) {
+      if (locks?.some((r: any) => r.billing_scope === scope && r.confirmed)) continue;
+      const agg = groups.get(billingKey(customerCode, scope));
+      if (!agg) continue;
+      rows.push(settlementRowFor(batchId, customerCode, agg, new Date().toISOString()));
+    }
+    if (rows.length) {
+      const {error} = await admin.from('batch_settlements').upsert(rows,{onConflict:'batch_id,customer_code,billing_scope'});
+      if(error) throw new Error(error.message);
+    }
     return { ok: true };
   } catch (e: any) {
     return { ok: false, error: e?.message ?? String(e) };
@@ -2685,6 +2702,7 @@ export async function settleBatchForCustomer(
     batchId: string;
     customerUserId: string;
     customerCode: string;
+    billingScope?: BillingScope;
     method: "wallet" | "emt" | "cash";
     discountCad?: number;
     expectedCad?: number;
@@ -2707,6 +2725,7 @@ export async function settleBatchForCustomer(
   points_earned?: number;
 }> {
   const { batchId, customerUserId, customerCode, method } = params;
+  const scope = validBillingScope(params.billingScope);
   const {assertRegularBillingBatch}=await import('./special-handling');
   assertRegularBillingBatch(batchId);
   const discountCad = Math.max(0, Number(params.discountCad ?? 0));
@@ -2715,9 +2734,9 @@ export async function settleBatchForCustomer(
   const batchNo = (batchRow as any)?.batch_no ?? batchId;
 
   if (discountCad !== 0) throw new Error("收款不能追加折扣，请取消确认、修改费用后重新确认价格");
-  const { data: st, error: stError } = await admin.from("batch_settlements").select("*").eq("batch_id", batchId).eq("customer_code", customerCode).maybeSingle();
+  const { data: st, error: stError } = await admin.from("batch_settlements").select("*").eq("batch_id", batchId).eq("customer_code", customerCode).eq("billing_scope",scope).maybeSingle();
   if (stError) throw new Error(stError.message);
-  const { data: invoices, error: invoiceError } = await admin.from("invoices").select("*").eq("user_id", customerUserId).eq("type", "batch").eq("batch_no", batchNo).in("status", ["unpaid", "overdue", "paid"]);
+  const { data: invoices, error: invoiceError } = await admin.from("invoices").select("*").eq("user_id", customerUserId).eq("type", "batch").eq("batch_no", batchNo).eq("billing_scope",scope).in("status", ["unpaid", "overdue", "paid"]);
   if (invoiceError) throw new Error(invoiceError.message);
   if (invoices?.length !== 1) throw new Error("缺少账单或存在重复账单，请先在后台确认价格并核对账单");
   const expectedCad = assertConfirmedInvoice(st, invoices[0], params.expectedCad);
@@ -2730,6 +2749,7 @@ export async function settleBatchForCustomer(
       batch_id: batchId,
       customer_user_id: customerUserId,
       customer_code: customerCode || null,
+      billing_scope: scope,
       method,
       discount_cad: 0,
       expected_cad: expectedCad,
@@ -3152,20 +3172,20 @@ export const getBatchFeeSummary = createServerFn({ method: "POST" })
         ...c,
         user_id: profMap.get(c.customer_code) ?? null,
         balance_cad: profMap.get(c.customer_code) ? (walletMap.get(profMap.get(c.customer_code) as string) ?? 0) : 0,
-        is_paid: c.confirmed_invoice_paid ?? paidByCustomer.get(c.customer_code) ?? false,
+        is_paid: c.confirmed_invoice_paid ?? (c.waybill_count > 0 && c.paid_waybill_count === c.waybill_count),
       }));
     }
 
     return {
       waybill_total: summary.waybill_total,
-      fee_summary: { ...summary, per_customer },
+      fee_summary: { ...summary, per_customer: groupBillingDisplay(per_customer) },
       independent_clearance: summary.independent_clearance,
     };
   });
 
 export const deductWalletForBatch = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .inputValidator((d: { batchId: string; userId: string; amountCad: number; discountCad?: number; note?: string }) => d)
+  .inputValidator((d: { batchId: string; billingScope?: BillingScope; userId: string; amountCad: number; discountCad?: number; note?: string }) => d)
   .handler(async ({ data, context }) => {
     await assertStaff(context.supabase, context.userId);
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
@@ -3178,6 +3198,7 @@ export const deductWalletForBatch = createServerFn({ method: "POST" })
     const operator_name = await getOperatorName(supabaseAdmin, context.userId);
     const r = await settleBatchForCustomer(supabaseAdmin, {
       batchId: data.batchId,
+      billingScope: validBillingScope(data.billingScope),
       customerUserId: data.userId,
       customerCode: (profile as any).customer_code,
       method: "wallet",
@@ -3212,7 +3233,7 @@ export const deductBatchOffline = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator(
     (d: {
-      batchId: string;
+      batchId: string; billingScope?: BillingScope;
       userId: string;
       method: "emt" | "cash";
       amountCad?: number;
@@ -3233,6 +3254,7 @@ export const deductBatchOffline = createServerFn({ method: "POST" })
     const operator_name = await getOperatorName(supabaseAdmin, context.userId);
     const r = await settleBatchForCustomer(supabaseAdmin, {
       batchId: data.batchId,
+      billingScope: validBillingScope(data.billingScope),
       customerUserId: data.userId,
       customerCode: (profile as any).customer_code,
       method: data.method,
@@ -3264,13 +3286,13 @@ export const deductBatchOffline = createServerFn({ method: "POST" })
 // chunks so a big batch doesn't run as one long serial request.
 export const deductWalletForBatchBulk = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .inputValidator((d: { batchId: string; userIds?: string[] }) => d)
+  .inputValidator((d: { batchId: string; billingScope?: BillingScope; userIds?: string[] }) => d)
   .handler(async ({ data, context }) => {
     await assertStaff(context.supabase, context.userId);
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
     const operator_name = await getOperatorName(supabaseAdmin, context.userId);
 
-    const {data:settRows,error:settError} = await supabaseAdmin.from("batch_settlements").select("customer_code,confirmed,is_paid").eq("batch_id",data.batchId).eq("confirmed",true);
+    const {data:settRows,error:settError} = await supabaseAdmin.from("batch_settlements").select("customer_code,confirmed,is_paid").eq("batch_id",data.batchId).eq("confirmed",true).eq("billing_scope",validBillingScope(data.billingScope));
     if(settError) throw new Error(settError.message);
     let targetCodes = (settRows ?? []).filter(s=>!s.is_paid).map(s=>s.customer_code);
 
@@ -3303,6 +3325,7 @@ export const deductWalletForBatchBulk = createServerFn({ method: "POST" })
       try {
         const r = await settleBatchForCustomer(supabaseAdmin, {
           batchId: data.batchId,
+          billingScope: validBillingScope(data.billingScope),
           customerUserId: uid,
           customerCode: code,
           method: "wallet",
@@ -3352,7 +3375,7 @@ export const deductWalletForBatchBulk = createServerFn({ method: "POST" })
 // helper, so the amount charged is always identical to what staff would see.
 export const payMyBatch = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .inputValidator((d: { batchId: string; amountCad: number }) => d)
+  .inputValidator((d: { batchId: string; billingScope?: BillingScope; amountCad: number }) => d)
   .handler(async ({ data, context }) => {
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
     const { data: batch } = await supabaseAdmin
@@ -3375,13 +3398,14 @@ export const payMyBatch = createServerFn({ method: "POST" })
         .from("batch_settlements")
         .select("confirmed")
         .eq("batch_id", data.batchId)
-        .eq("customer_code", customerCode)
+        .eq("customer_code", customerCode).eq("billing_scope",validBillingScope(data.billingScope))
         .maybeSingle();
       if (!(st as any)?.confirmed) throw new Error("该批次费用尚未确认，请联系客服");
     }
     const operatorName = (profile as any)?.full_name || (profile as any)?.email || context.userId;
     const r = await settleBatchForCustomer(supabaseAdmin, {
       batchId: data.batchId,
+      billingScope: validBillingScope(data.billingScope),
       customerUserId: context.userId,
       customerCode,
       method: "wallet",
@@ -3413,7 +3437,7 @@ export async function computeMyBatchesForUser(admin: any, userId: string) {
   const customerCode = (profile as any)?.customer_code ?? null;
 
     const wbRows = await loadCustomerBatchWaybills(supabaseAdmin, userId);
-    const customerSnapshots = customerCode ? await readBatchRows(supabaseAdmin, "batch_settlements", "id,batch_id,confirmed,is_paid,subtotal_cad,snapshot_at,fee_breakdown", q => q.eq("customer_code", customerCode)) : [];
+    const customerSnapshots = customerCode ? await readBatchRows(supabaseAdmin, "batch_settlements", "id,batch_id,billing_scope,confirmed,is_paid,subtotal_cad,snapshot_at,fee_breakdown", q => q.eq("customer_code", customerCode)) : [];
     const batchIds = Array.from(new Set([...wbRows.map((w) => w.assigned_batch_id), ...customerSnapshots.map(s => s.batch_id)].filter(Boolean)));
     if (!batchIds.length) return { batches: [] };
 
@@ -3428,7 +3452,7 @@ export async function computeMyBatchesForUser(admin: any, userId: string) {
     // 命中且未过期 → 直读 subtotal_cad，跳过整批 computeBatchFeeSummary（5–7s → 亚秒）。
     const visibleBatchIds = visibleBatches.map((b) => b.id);
     const snapByBatch = new Map<string, any>();
-    for (const row of customerSnapshots) if (visibleBatchIds.includes(row.batch_id)) snapByBatch.set(row.batch_id, row);
+    for (const row of customerSnapshots) if (visibleBatchIds.includes(row.batch_id)) snapByBatch.set(billingKey(row.batch_id, validBillingScope(row.billing_scope)), row);
 
     const wbByBatch = new Map<string, any[]>();
     for (const w of wbRows) {
@@ -3441,10 +3465,10 @@ export async function computeMyBatchesForUser(admin: any, userId: string) {
     const fwdIds = Array.from(new Set(wbRows.map((w) => w.forwarding_id).filter(Boolean)));
     const [oR, fR] = await Promise.all([
       orderIds.length
-        ? supabaseAdmin.from("orders").select("id, order_no, status, tracking_no").in("id", orderIds)
+        ? supabaseAdmin.from("orders").select("id, order_no, status, tracking_no, route_code").in("id", orderIds)
         : Promise.resolve({ data: [] as any[] }),
       fwdIds.length
-        ? supabaseAdmin.from("forwarding_orders").select("id, request_no, status, tracking_no").in("id", fwdIds)
+        ? supabaseAdmin.from("forwarding_orders").select("id, request_no, status, tracking_no, route_code").in("id", fwdIds)
         : Promise.resolve({ data: [] as any[] }),
     ]);
     const oMap = new Map<string, any>((((oR as any).data ?? []) as any[]).map((o: any) => [o.id, o]));
@@ -3509,8 +3533,10 @@ export async function computeMyBatchesForUser(admin: any, userId: string) {
     // 这种情况下返回 snapshot_pending，让前端提示"数据准备中"，后台可以手动刷新，
     // 不把整批重算的成本转嫁给第一个点开页面的客户。
     const batches = [];
-    for (const b of visibleBatches) {
-      const snap = snapByBatch.get(b.id);
+    for (const b of visibleBatches) for (const scope of ['standard','commercial'] as BillingScope[]) {
+      const snap = snapByBatch.get(billingKey(b.id,scope));
+      const scopedWbs = (wbByBatch.get(b.id) ?? []).filter(w => billingScopeOfRoute((w.forwarding_id ? fMap.get(w.forwarding_id) : oMap.get(w.order_id))?.route_code) === scope);
+      if (!snap && !scopedWbs.length) continue;
       const priceConfirmed = !!snap?.confirmed;
 
       let subtotalCny: number | null = null;
@@ -3531,7 +3557,7 @@ export async function computeMyBatchesForUser(admin: any, userId: string) {
         }
       }
 
-      const wbs = wbByBatch.get(b.id) ?? [];
+      const wbs = scopedWbs;
       const legacyItems = wbs.map((w: any) => {
         const o = w.order_id ? oMap.get(w.order_id) : null;
         const fo = w.forwarding_id ? fMap.get(w.forwarding_id) : null;
@@ -3556,6 +3582,8 @@ export async function computeMyBatchesForUser(admin: any, userId: string) {
       const allPaid = snap?.fee_breakdown?.billing_version === 2 ? !!snap.is_paid : (wbs.length ? wbs.every((w: any) => w.payment_status === "paid") : !!snap?.is_paid);
       batches.push({
         batch_id: b.id,
+        billing_scope: scope,
+        billing_key: billingKey(b.id,scope),
         batch_no: b.batch_no,
         status: b.status as "shipped" | "arrived" | "closed",
         shipping_method: b.shipping_method,
@@ -3589,11 +3617,11 @@ export const listMyBatches = createServerFn({ method: "GET" })
 // Save/replace the 检查费 line for a customer within a batch (kept as a surcharge row with a marker note).
 export const saveInspectionFee = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .inputValidator((d: { batchId: string; customerCode: string; amountCad: number; note?: string }) => d)
+  .inputValidator((d: { batchId: string; customerCode: string; billingScope?: BillingScope; amountCad: number; note?: string }) => d)
   .handler(async ({ data, context }) => {
     await assertStaff(context.supabase, context.userId);
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
-    await assertBatchCustomerNotConfirmed(supabaseAdmin, data.batchId, data.customerCode);
+    await assertBatchCustomerNotConfirmed(supabaseAdmin, data.batchId, data.customerCode, validBillingScope(data.billingScope));
     const marker = "[inspection]";
     // Remove existing inspection lines for this batch/customer
     await supabaseAdmin
@@ -3601,7 +3629,7 @@ export const saveInspectionFee = createServerFn({ method: "POST" })
       .delete()
       .eq("scope", "batch")
       .eq("batch_id", data.batchId)
-      .eq("customer_code", data.customerCode)
+      .eq("customer_code", data.customerCode).eq("billing_scope",validBillingScope(data.billingScope))
       .like("note", `${marker}%`);
     const amt = +Number(data.amountCad || 0).toFixed(2);
     if (amt !== 0) {
@@ -3609,6 +3637,7 @@ export const saveInspectionFee = createServerFn({ method: "POST" })
         scope: "batch",
         batch_id: data.batchId,
         customer_code: data.customerCode,
+        billing_scope: validBillingScope(data.billingScope),
         amount_cny: amt, // CAD-valued in the *_cny column per system convention
         note: `${marker} 检查费${data.note ? " · " + data.note : ""}`,
         created_by: context.userId,
@@ -3621,18 +3650,18 @@ export const saveInspectionFee = createServerFn({ method: "POST" })
 // 末端派送费（批次级、按客户），与检查费同样以带标记的批次附加费保存
 export const saveDeliveryFee = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .inputValidator((d: { batchId: string; customerCode: string; amountCad: number; note?: string }) => d)
+  .inputValidator((d: { batchId: string; customerCode: string; billingScope?: BillingScope; amountCad: number; note?: string }) => d)
   .handler(async ({ data, context }) => {
     await assertStaff(context.supabase, context.userId);
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
-    await assertBatchCustomerNotConfirmed(supabaseAdmin, data.batchId, data.customerCode);
+    await assertBatchCustomerNotConfirmed(supabaseAdmin, data.batchId, data.customerCode, validBillingScope(data.billingScope));
     const marker = "[delivery]";
     await supabaseAdmin
       .from("surcharges")
       .delete()
       .eq("scope", "batch")
       .eq("batch_id", data.batchId)
-      .eq("customer_code", data.customerCode)
+      .eq("customer_code", data.customerCode).eq("billing_scope",validBillingScope(data.billingScope))
       .like("note", `${marker}%`);
     const amt = +Number(data.amountCad || 0).toFixed(2);
     if (amt !== 0) {
@@ -3640,6 +3669,7 @@ export const saveDeliveryFee = createServerFn({ method: "POST" })
         scope: "batch",
         batch_id: data.batchId,
         customer_code: data.customerCode,
+        billing_scope: validBillingScope(data.billingScope),
         amount_cny: amt,
         note: `${marker} 末端派送费${data.note ? " · " + data.note : ""}`,
         created_by: context.userId,
@@ -3654,13 +3684,13 @@ export const saveDeliveryFee = createServerFn({ method: "POST" })
 export const saveBatchCustomerFeeDraft = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator(
-    (d: { batchId: string; customerCode: string; deliveryCad: number; inspectionCad: number; discountCad: number }) => d,
+    (d: { batchId: string; customerCode: string; billingScope?: BillingScope; deliveryCad: number; inspectionCad: number; discountCad: number }) => d,
   )
   .handler(async ({ data, context }) => {
     await assertStaff(context.supabase, context.userId);
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
     // 已确认 → 账单冻结，拒绝改费用
-    await assertBatchCustomerNotConfirmed(supabaseAdmin, data.batchId, data.customerCode);
+    await assertBatchCustomerNotConfirmed(supabaseAdmin, data.batchId, data.customerCode, validBillingScope(data.billingScope));
     const values = [
       { marker: "[delivery]", label: "末端派送费", amount: Math.max(0, Number(data.deliveryCad || 0)) },
       { marker: "[inspection]", label: "检查费", amount: Math.max(0, Number(data.inspectionCad || 0)) },
@@ -3672,7 +3702,7 @@ export const saveBatchCustomerFeeDraft = createServerFn({ method: "POST" })
         .delete()
         .eq("scope", "batch")
         .eq("batch_id", data.batchId)
-        .eq("customer_code", data.customerCode)
+        .eq("customer_code", data.customerCode).eq("billing_scope",validBillingScope(data.billingScope))
         .like("note", `${value.marker}%`);
       if (deleteError) throw new Error(deleteError.message);
       const amount = +value.amount.toFixed(2);
@@ -3683,6 +3713,7 @@ export const saveBatchCustomerFeeDraft = createServerFn({ method: "POST" })
           scope: "batch",
           batch_id: data.batchId,
           customer_code: data.customerCode,
+          billing_scope: validBillingScope(data.billingScope),
           amount_cny: amount,
           note: `${value.marker} ${value.label}`,
           created_by: context.userId,
@@ -3691,7 +3722,7 @@ export const saveBatchCustomerFeeDraft = createServerFn({ method: "POST" })
       }
     }
     const summary = await computeBatchFeeSummary(supabaseAdmin, data.batchId);
-    const customer = (summary.per_customer as any[]).find((x) => x.customer_code === data.customerCode) ?? null;
+    const customer = (summary.per_customer as any[]).find((x) => x.customer_code === data.customerCode && x.billing_scope === validBillingScope(data.billingScope)) ?? null;
     const { error: batchUpdateError } = await supabaseAdmin
       .from("batches")
       .update({ grand_total_cny: summary.grand_total_cny, fee_breakdown: { ...summary, computed_at: new Date().toISOString() } })
@@ -3706,15 +3737,16 @@ export const saveBatchCustomerFeeDraft = createServerFn({ method: "POST" })
 
 // 每个批次 × 每位客户一张账单：价格确认时自动生成（未付）。
 // 金额与 settleBatchForCustomer 使用完全相同的运单 CAD 列，付款时该账单会被复用并改为已付。
-async function confirmBatchCustomerInvoice(admin: any, params: {batchId: string; customerCode: string; operatorId: string}, summary?: any) {
+export async function confirmBatchCustomerInvoice(admin: any, params: {batchId: string; customerCode: string; billingScope?: BillingScope; operatorId: string}, summary?: any) {
+  const scope = validBillingScope(params.billingScope);
   const s = summary ?? await computeBatchFeeSummary(admin, params.batchId);
-  if (s.per_customer.some((p: any) => p.customer_code === params.customerCode && p.paid_waybill_count > 0)) throw new Error("该客户批次含已付款运单，请先核对原账单，不能重复生成收费账单");
-  const agg = aggregateSettlementBuckets(s.per_customer.filter((p: any) => p.customer_code === params.customerCode)).get(params.customerCode);
+  if (s.per_customer.some((p: any) => p.customer_code === params.customerCode && billingScopeOfRoute(p.route_code) === scope && p.paid_waybill_count > 0)) throw new Error("该客户批次含已付款运单，请先核对原账单，不能重复生成收费账单");
+  const agg = aggregateSettlementBuckets(s.per_customer.filter((p: any) => p.customer_code === params.customerCode && billingScopeOfRoute(p.route_code) === scope)).get(billingKey(params.customerCode, scope));
   if (!agg) throw new Error("该客户在批次内没有费用明细，请核对订单、箱和托盘归属");
   const snapshot = settlementRowFor(params.batchId, params.customerCode, agg, new Date().toISOString());
   const invoice = buildConfirmedBatchInvoice(snapshot);
   const { data, error } = await admin.rpc("confirm_batch_invoice_v2", { _payload: {
-    batch_id: params.batchId, customer_code: params.customerCode, operator_id: params.operatorId,
+    billing_scope: scope, batch_id: params.batchId, customer_code: params.customerCode, operator_id: params.operatorId,
     snapshot, lines: invoice.lines, expected_dirty_at: s.fees_dirty_at ?? null,
   }});
   if (error) throw new Error(error.message);
@@ -3724,34 +3756,34 @@ async function confirmBatchCustomerInvoice(admin: any, params: {batchId: string;
 
 export const setBatchPriceConfirmed = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .inputValidator((d: {batchId: string; customerCode: string; confirmed: boolean}) => d)
+  .inputValidator((d: {batchId: string; customerCode: string; billingScope?: BillingScope; confirmed: boolean}) => d)
   .handler(async ({data, context}) => {
     await assertStaff(context.supabase, context.userId);
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
     if (!data.confirmed) {
-      const {error} = await supabaseAdmin.rpc("cancel_batch_invoice_v2" as any, { _batch_id: data.batchId, _customer_code: data.customerCode, _operator_id: context.userId } as any);
+      const {error} = await supabaseAdmin.rpc("cancel_batch_invoice_scoped" as any, { _batch_id: data.batchId, _customer_code: data.customerCode, _operator_id: context.userId, _billing_scope: validBillingScope(data.billingScope) } as any);
       if (error) throw new Error(error.message);
-      await removeWecomDailyBatchPrice(supabaseAdmin, data.batchId, data.customerCode);
+      await removeWecomDailyBatchPrice(supabaseAdmin, data.batchId, data.customerCode, validBillingScope(data.billingScope));
       return {ok:true, confirmed:false, invoice_ok:true, snapshot_ok:true, invoice_no:null};
     }
     const r = await confirmBatchCustomerInvoice(supabaseAdmin, { ...data, operatorId: context.userId });
-    await recordWecomDailyBatchPrice(supabaseAdmin, data.batchId, data.customerCode);
+    await recordWecomDailyBatchPrice(supabaseAdmin, data.batchId, data.customerCode, validBillingScope(data.billingScope));
     return {ok:true, confirmed:true, invoice_ok:true, snapshot_ok:true, invoice_no:r.invoice_no};
   });
 
 export const confirmAllBatchPrices = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .inputValidator((d: {batchId: string}) => d)
+  .inputValidator((d: {batchId: string; billingScope?: BillingScope}) => d)
   .handler(async ({data, context}) => {
     await assertStaff(context.supabase, context.userId);
     const {supabaseAdmin} = await import("@/integrations/supabase/client.server");
     const summary = await computeBatchFeeSummary(supabaseAdmin, data.batchId);
-    const codes = [...new Set(summary.per_customer.filter((p:any) => p.customer_code && !p.price_confirmed).map((p:any) => String(p.customer_code)))];
+    const codes = [...new Set(summary.per_customer.filter((p:any) => p.customer_code && !p.price_confirmed && p.billing_scope === validBillingScope(data.billingScope)).map((p:any) => String(p.customer_code)))];
     const invoices:any[] = [], invoice_failed:any[] = [];
     for (const customerCode of codes) {
       try {
-        const confirmed = await confirmBatchCustomerInvoice(supabaseAdmin, {batchId:data.batchId,customerCode,operatorId:context.userId}, summary);
-        await recordWecomDailyBatchPrice(supabaseAdmin, data.batchId, customerCode);
+        const confirmed = await confirmBatchCustomerInvoice(supabaseAdmin, {batchId:data.batchId,customerCode,billingScope:validBillingScope(data.billingScope),operatorId:context.userId}, summary);
+        await recordWecomDailyBatchPrice(supabaseAdmin, data.batchId, customerCode, validBillingScope(data.billingScope));
         invoices.push({customer_code:customerCode, ...confirmed});
       }
       catch (e:any) { invoice_failed.push({customer_code:customerCode,error:e.message}); }
@@ -3798,10 +3830,11 @@ const BULK_DISCOUNT_NOTE_PREFIX = "[discount] 派送费冲抵";
 export const bulkApplyBatchDeliveryFee = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator(
-    (d: { batchId: string; feeCad: number; triggerWeightKg: number; compareBatchId?: string | null }) => d,
+    (d: { batchId: string; feeCad: number; triggerWeightKg: number; compareBatchId?: string | null; billingScope?: BillingScope }) => d,
   )
   .handler(async ({ data, context }) => {
     await assertStaff(context.supabase, context.userId);
+    const scope = validBillingScope(data.billingScope);
     const fee = +Number(data.feeCad || 0).toFixed(2);
     const trigger = Number(data.triggerWeightKg || 0);
     if (!Number.isFinite(fee) || !(fee > 0)) throw new Error("请填写有效的派送费金额");
@@ -3810,7 +3843,7 @@ export const bulkApplyBatchDeliveryFee = createServerFn({ method: "POST" })
 
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
     const summary = await computeBatchFeeSummary(supabaseAdmin, data.batchId);
-    const perCustomer = (summary.per_customer ?? []) as any[];
+    const perCustomer = (summary.per_customer ?? []).filter((r:any)=>r.billing_scope===scope) as any[];
     if (!perCustomer.length) throw new Error("批次内没有可处理的客户账单");
 
     // 已确认价格的客户账单已冻结 —— 跳过，不改他们的派送费
@@ -3818,7 +3851,7 @@ export const bulkApplyBatchDeliveryFee = createServerFn({ method: "POST" })
       .from("batch_settlements")
       .select("customer_code")
       .eq("batch_id", data.batchId)
-      .eq("confirmed", true);
+      .eq("confirmed", true).eq("billing_scope", scope);
     if (confirmedError) throw new Error("读取价格确认状态失败：" + confirmedError.message);
     const confirmedCodes = new Set<string>((confirmedRows ?? []).map((r: any) => r.customer_code));
     const frozen = [...new Set(perCustomer.filter(c => confirmedCodes.has(c.customer_code)).map(c => c.customer_code as string))];
@@ -3839,7 +3872,7 @@ export const bulkApplyBatchDeliveryFee = createServerFn({ method: "POST" })
       ]);
       compareBatchNo = (cmpBatch as any)?.batch_no ?? null;
       for (const [code, value] of deliveryWeightsByCustomer(
-        cmpSummary.per_customer ?? [], new Set(), new Set(currentByCode.keys()),
+        (cmpSummary.per_customer ?? []).filter((r:any)=>r.billing_scope===scope), new Set(), new Set(currentByCode.keys()),
       )) {
         compareByCode.set(code, value);
       }
@@ -3851,7 +3884,7 @@ export const bulkApplyBatchDeliveryFee = createServerFn({ method: "POST" })
       let del = supabaseAdmin
         .from("surcharges")
         .delete()
-        .eq("scope", "batch")
+        .eq("scope", "batch").eq("billing_scope",scope)
         .eq("batch_id", data.batchId)
         .like("note", `${prefix}%`);
       if (confirmedList.length) del = del.not("customer_code", "in", `(${confirmedList.join(",")})`);
@@ -3870,7 +3903,7 @@ export const bulkApplyBatchDeliveryFee = createServerFn({ method: "POST" })
       const combined = curWeight + (cmp?.weight ?? 0);
       if (combined < trigger) {
         rows.push({
-          scope: "batch",
+          scope: "batch", billing_scope: scope,
           batch_id: data.batchId,
           customer_code: code,
           amount_cny: fee,
@@ -3880,7 +3913,7 @@ export const bulkApplyBatchDeliveryFee = createServerFn({ method: "POST" })
         charged.push(code);
       } else if (cmp?.hadDelivery) {
         rows.push({
-          scope: "batch",
+          scope: "batch", billing_scope: scope,
           batch_id: data.batchId,
           customer_code: code,
           amount_cny: fee,

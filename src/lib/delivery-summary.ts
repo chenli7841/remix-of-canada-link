@@ -28,7 +28,16 @@ export function groupDeliveryUnits(items: any[]) {
   return groups;
 }
 
-export function deliverySettlementSummary(settlement: any, batch: any) {
+export function deliverySettlementSummary(settlement: any, batch: any): {payment_label:string;total_cad:number|null;chargeable_weight_kg:number|null} {
+  if (Array.isArray(settlement)) {
+    if (!settlement.length) return deliverySettlementSummary(null, batch);
+    const summaries = settlement.map(row => deliverySettlementSummary(row, batch));
+    return {
+      payment_label: summaries.every(s => s.payment_label === '已付款') ? '已付款' : summaries.some(s => s.payment_label === '未确认价格') ? '未确认价格' : '未付款',
+      total_cad: summaries.every(s => s.total_cad != null) ? +summaries.reduce((sum, s) => sum + Number(s.total_cad), 0).toFixed(2) : null,
+      chargeable_weight_kg: summaries.every(s => s.chargeable_weight_kg != null) ? summaries.reduce((sum, s) => sum + Number(s.chargeable_weight_kg), 0) : null,
+    };
+  }
   if (!settlement) return { payment_label: '未确认价格', total_cad: null, chargeable_weight_kg: null };
   const breakdown = settlement.fee_breakdown;
   const fresh = settlement.confirmed || (settlement.snapshot_at && (!batch?.fees_dirty_at || settlement.snapshot_at >= batch.fees_dirty_at));

@@ -1,3 +1,4 @@
+import {type BillingScope, validBillingScope} from './billing-scope';
 import { createServerFn } from "@tanstack/react-start";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { recomputeForwardingTotal, assertBatchCustomerNotConfirmed } from "@/lib/orders.functions";
@@ -91,14 +92,14 @@ async function forwardingIdOf(admin: any, row: { scope: SurchargeScope; waybill_
 
 export const listSurcharges = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .inputValidator((d: { scope: SurchargeScope; id: string }) => d)
+  .inputValidator((d: { scope: SurchargeScope; id: string; billingScope?: BillingScope }) => d)
   .handler(async ({ data, context }) => {
     await assertStaff(context.supabase, context.userId);
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
     const col = scopeIdCol(data.scope);
     const { data: rows, error } = await supabaseAdmin
       .from("surcharges").select("*")
-      .eq("scope", data.scope).eq(col, data.id)
+      .eq("scope", data.scope).eq(col, data.id).eq("billing_scope",validBillingScope(data.billingScope))
       .order("created_at", { ascending: false });
     if (error) throw new Error(error.message);
     const operatorIds = Array.from(new Set((rows ?? []).map((r: any) => r.created_by).filter(Boolean) as string[]));
@@ -114,16 +115,17 @@ export const listSurcharges = createServerFn({ method: "POST" })
 
 export const addSurcharge = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .inputValidator((d: { scope: SurchargeScope; id: string; amount_cny: number; note: string; customer_code?: string | null }) => d)
+  .inputValidator((d: { scope: SurchargeScope; id: string; amount_cny: number; note: string; customer_code?: string | null; billingScope?: BillingScope }) => d)
   .handler(async ({ data, context }) => {
     await assertStaff(context.supabase, context.userId);
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
     // 批次附加费：客户已确认价格 → 账单冻结，拒绝改动
     if (data.scope === "batch" && data.customer_code) {
-      await assertBatchCustomerNotConfirmed(supabaseAdmin, data.id, data.customer_code);
+      await assertBatchCustomerNotConfirmed(supabaseAdmin, data.id, data.customer_code, validBillingScope(data.billingScope));
     }
     const row: any = {
       scope: data.scope,
+      billing_scope: validBillingScope(data.billingScope),
       amount_cny: Number(data.amount_cny ?? 0),
       note: (data.note ?? "").trim(),
       customer_code: data.customer_code ?? null,
@@ -140,14 +142,15 @@ export const addSurcharge = createServerFn({ method: "POST" })
 
 export const updateSurcharge = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .inputValidator((d: { id: string; amount_cny?: number; note?: string; customer_code?: string | null }) => d)
+  .inputValidator((d: { id: string; amount_cny?: number; note?: string; customer_code?: string | null; billingScope?: BillingScope }) => d)
   .handler(async ({ data, context }) => {
     await assertStaff(context.supabase, context.userId);
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
     const { data: before } = await supabaseAdmin.from("surcharges").select("*").eq("id", data.id).maybeSingle();
     if ((before as any)?.scope === "batch" && (before as any)?.batch_id && (before as any)?.customer_code) {
-      await assertBatchCustomerNotConfirmed(supabaseAdmin, (before as any).batch_id, (before as any).customer_code);
+      await assertBatchCustomerNotConfirmed(supabaseAdmin, (before as any).batch_id, (before as any).customer_code, validBillingScope((before as any).billing_scope));
     }
+    if (before?.scope === "batch" && data.customer_code && data.customer_code !== before.customer_code) await assertBatchCustomerNotConfirmed(supabaseAdmin, before.batch_id!, data.customer_code, validBillingScope(before.billing_scope));
     const patch: any = {};
     if (data.amount_cny != null) patch.amount_cny = Number(data.amount_cny);
     if (data.note != null) patch.note = data.note.trim();
@@ -168,7 +171,7 @@ export const deleteSurcharge = createServerFn({ method: "POST" })
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
     const { data: before } = await supabaseAdmin.from("surcharges").select("*").eq("id", data.id).maybeSingle();
     if ((before as any)?.scope === "batch" && (before as any)?.batch_id && (before as any)?.customer_code) {
-      await assertBatchCustomerNotConfirmed(supabaseAdmin, (before as any).batch_id, (before as any).customer_code);
+      await assertBatchCustomerNotConfirmed(supabaseAdmin, (before as any).batch_id, (before as any).customer_code, validBillingScope((before as any).billing_scope));
     }
     const { error } = await supabaseAdmin.from("surcharges").delete().eq("id", data.id);
     if (error) throw new Error(error.message);

@@ -195,7 +195,7 @@ export const payInvoice = createServerFn({ method: "POST" })
       const {data: batch,error: batchError} = await supabaseAdmin.from("batches").select("id").eq("batch_no",invoice.batch_no!).single();
       if(batchError || !batch) throw new Error("账单关联批次不唯一或不存在，请联系客服");
       const {data: profile} = await context.supabase.from("profiles").select("customer_code").eq("id",context.userId).single();
-      return settleBatchForCustomer(supabaseAdmin,{batchId:batch.id,customerUserId:context.userId,customerCode:profile?.customer_code ?? "",method:"wallet",expectedCad:+(Number(invoice.total_cny)*Number(invoice.fx_rate)).toFixed(2),operatorId:context.userId,operatorName:context.userId,enforceBalance:true,awardPoints:true});
+      return settleBatchForCustomer(supabaseAdmin,{batchId:batch.id,billingScope:invoice.billing_scope as any,customerUserId:context.userId,customerCode:profile?.customer_code ?? "",method:"wallet",expectedCad:+(Number(invoice.total_cny)*Number(invoice.fx_rate)).toFixed(2),operatorId:context.userId,operatorName:context.userId,enforceBalance:true,awardPoints:true});
     }
     const { data: r, error } = await context.supabase.rpc("pay_invoice", { _invoice_id: data.id });
     if (error) throw new Error(error.message);
@@ -453,7 +453,7 @@ export const addOfflinePayment = createServerFn({ method: "POST" })
       const {data: batch,error: batchError} = await supabaseAdmin.from("batches").select("id").eq("batch_no",invoice.batch_no!).single();
       if(batchError || !batch) throw new Error("账单关联批次不唯一或不存在");
       const {data: profile} = await supabaseAdmin.from("profiles").select("customer_code").eq("id",invoice.user_id).single();
-      const r=await settleBatchForCustomer(supabaseAdmin,{batchId:batch.id,customerUserId:invoice.user_id,customerCode:profile?.customer_code ?? "",method:data.method==="cash"?"cash":"emt",expectedCad:data.amount_cad,receipt:{method:data.method,paid_at:data.paid_at,attachment_url:data.attachment_url},refNo:data.reference,note:data.note,operatorId:context.userId,operatorName:context.userId});
+      const r=await settleBatchForCustomer(supabaseAdmin,{batchId:batch.id,billingScope:invoice.billing_scope as any,customerUserId:invoice.user_id,customerCode:profile?.customer_code ?? "",method:data.method==="cash"?"cash":"emt",expectedCad:data.amount_cad,receipt:{method:data.method,paid_at:data.paid_at,attachment_url:data.attachment_url},refNo:data.reference,note:data.note,operatorId:context.userId,operatorName:context.userId});
       if(!r.ok) throw new Error(r.reason === "already_paid" ? "账单已结清，不能重复登记收款" : (r.reason ?? "收款失败"));
       return {ok:true,payment:r};
     }

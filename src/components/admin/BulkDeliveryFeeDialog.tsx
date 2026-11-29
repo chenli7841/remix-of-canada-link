@@ -1,3 +1,4 @@
+import {type BillingScope, billingScopeLabel} from '@/lib/billing-scope';
 import { useState } from "react";
 import { useServerFn } from "@tanstack/react-start";
 import { useQuery } from "@tanstack/react-query";
@@ -6,11 +7,12 @@ import { Loader2, X, Truck } from "lucide-react";
 
 type Props = {
   batchId: string;
+  billingScope: BillingScope;
   onClose: () => void;
   onApplied: () => void;
 };
 
-export function BulkDeliveryFeeDialog({ batchId, onClose, onApplied }: Props) {
+export function BulkDeliveryFeeDialog({ batchId, billingScope, onClose, onApplied }: Props) {
   const fetchBatches = useServerFn(listBatches);
   const applyFn = useServerFn(bulkApplyBatchDeliveryFee);
   const batchesQ = useQuery({ queryKey: ["admin-batches-for-compare"], queryFn: () => fetchBatches() });
@@ -40,7 +42,7 @@ export function BulkDeliveryFeeDialog({ batchId, onClose, onApplied }: Props) {
     setBusy(true);
     try {
       const r: any = await applyFn({
-        data: { batchId, feeCad: feeAmt, triggerWeightKg: trgAmt, compareBatchId: compareId || null },
+        data: { batchId, billingScope, feeCad: feeAmt, triggerWeightKg: trgAmt, compareBatchId: compareId || null },
       });
       setResult(r);
       onApplied();
@@ -60,7 +62,7 @@ export function BulkDeliveryFeeDialog({ batchId, onClose, onApplied }: Props) {
         <div className="mb-3 flex items-center justify-between">
           <h2 className="font-display text-lg font-bold inline-flex items-center gap-2">
             <Truck className="h-5 w-5 text-brand" />
-            批量添加派送费
+            批量添加派送费 · {billingScopeLabel(billingScope)}
           </h2>
           <button onClick={onClose}>
             <X className="h-4 w-4 text-slate-400" />

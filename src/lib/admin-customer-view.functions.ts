@@ -452,6 +452,7 @@ export const saveCustomerItem = createServerFn({ method: "POST" })
       id?: string;
       name: string;
       hs_code: string;
+      name_en?: string | null;
       sku?: string | null;
       declared_value_cad?: number;
       inner_qty?: number | null;
@@ -485,6 +486,7 @@ export const saveCustomerItem = createServerFn({ method: "POST" })
     const payload = {
       user_id: data.userId,
       name: data.name.trim(),
+      ...(data.name_en !== undefined ? {name_en: data.name_en?.trim() || null} : {}),
       hs_code: hsCode,
       sku: data.sku?.trim() || null,
       declared_value_cad: data.declared_value_cad ?? 0,

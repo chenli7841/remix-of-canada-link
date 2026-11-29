@@ -123,7 +123,7 @@ async function readCustomerReceivable(admin: any, userId: string) {
   ] = await Promise.all([
     admin
       .from("invoices")
-      .select("id,user_id,type,batch_no,status,total_cny,paid_cny,paid_cad,fx_rate")
+      .select("id,user_id,type,batch_no,billing_scope,status,total_cny,paid_cny,paid_cad,fx_rate")
       .eq("user_id", userId)
       .in("status", ["unpaid", "overdue"]),
     admin.from("profiles").select("customer_code,full_name").eq("id", userId).maybeSingle(),
@@ -143,7 +143,7 @@ async function readAllCustomerReceivables(admin: any) {
   const invoices = await readAll(() =>
     admin
       .from("invoices")
-      .select("id,user_id,type,batch_no,status,total_cny,paid_cny,paid_cad,fx_rate")
+      .select("id,user_id,type,batch_no,billing_scope,status,total_cny,paid_cny,paid_cad,fx_rate")
       .in("status", ["unpaid", "overdue"]),
   );
   const userIds = [...new Set(invoices.map((invoice: any) => invoice.user_id))];
@@ -184,6 +184,7 @@ async function deductOneCustomerReceivable(admin: any, userId: string, operatorI
     const amountCad = +(Number(invoice.total_cny) * Number(invoice.fx_rate)).toFixed(2);
     const result = await settleBatchForCustomer(admin, {
       batchId,
+      billingScope: invoice.billing_scope,
       customerUserId: userId,
       customerCode: profile.customer_code,
       method: "wallet",

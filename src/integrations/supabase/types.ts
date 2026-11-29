@@ -375,6 +375,7 @@ export type Database = {
           batch_id: string
           calc_version: number
           carton_count: number | null
+          billing_scope: string
           confirmed: boolean
           confirmed_at: string | null
           confirmed_by: string | null
@@ -395,6 +396,7 @@ export type Database = {
           batch_id: string
           calc_version?: number
           carton_count?: number | null
+          billing_scope?: string
           confirmed?: boolean
           confirmed_at?: string | null
           confirmed_by?: string | null
@@ -415,6 +417,7 @@ export type Database = {
           batch_id?: string
           calc_version?: number
           carton_count?: number | null
+          billing_scope?: string
           confirmed?: boolean
           confirmed_at?: string | null
           confirmed_by?: string | null
@@ -2248,6 +2251,7 @@ export type Database = {
       }
       invoices: {
         Row: {
+          billing_scope: string
           batch_no: string | null
           created_at: string
           created_by: string | null
@@ -2275,6 +2279,7 @@ export type Database = {
           user_id: string
         }
         Insert: {
+          billing_scope?: string
           batch_no?: string | null
           created_at?: string
           created_by?: string | null
@@ -2302,6 +2307,7 @@ export type Database = {
           user_id: string
         }
         Update: {
+          billing_scope?: string
           batch_no?: string | null
           created_at?: string
           created_by?: string | null
@@ -2341,6 +2347,8 @@ export type Database = {
           inner_qty: number | null
           material: string | null
           mfn_rate: number
+          name_en: string | null
+          hs_alias_conflicts: string[]
           name: string
           origin: string | null
           sima_involved: boolean
@@ -2360,6 +2368,8 @@ export type Database = {
           inner_qty?: number | null
           material?: string | null
           mfn_rate?: number
+          name_en?: string | null
+          hs_alias_conflicts?: string[]
           name: string
           origin?: string | null
           sima_involved?: boolean
@@ -2379,6 +2389,8 @@ export type Database = {
           inner_qty?: number | null
           material?: string | null
           mfn_rate?: number
+          name_en?: string | null
+          hs_alias_conflicts?: string[]
           name?: string
           origin?: string | null
           sima_involved?: boolean
@@ -4239,6 +4251,7 @@ export type Database = {
       }
       surcharges: {
         Row: {
+          billing_scope: string
           amount_cny: number
           batch_id: string | null
           carton_id: string | null
@@ -4254,6 +4267,7 @@ export type Database = {
           waybill_id: string | null
         }
         Insert: {
+          billing_scope?: string
           amount_cny?: number
           batch_id?: string | null
           carton_id?: string | null
@@ -4269,6 +4283,7 @@ export type Database = {
           waybill_id?: string | null
         }
         Update: {
+          billing_scope?: string
           amount_cny?: number
           batch_id?: string | null
           carton_id?: string | null

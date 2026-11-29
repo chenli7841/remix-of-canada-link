@@ -1,3 +1,4 @@
+import { billingScopeLabel, type BillingScope } from '@/lib/billing-scope';
 import { setBatchContainerSplit } from '@/lib/batch-container-splits.functions';
 import { RelatedActionLogs } from "@/components/admin/EntityActionLogs";
 import {SPECIAL_HANDLING_BATCH_ID} from '@/lib/special-handling';
@@ -115,6 +116,7 @@ function BatchDetail() {
   // 箱号/托盘各自是独立请求，收起时干脆不发请求（enabled 门控）；运单/客户账单的数据
   // 跟批次费用汇总同一个请求（detailQ），汇总卡片本身要一直显示，没法一起门控——它的耗时
   // 要靠上面新增的数据库索引来解决，这里只负责收起时不渲染这两块的表格。
+  const [billScope, setBillScope] = useState<BillingScope>("standard");
   const [custAcctOpen, setCustAcctOpen] = useState(false);
   const [wbSectionOpen, setWbSectionOpen] = useState(false);
   const [ctSectionOpen, setCtSectionOpen] = useState(false);
@@ -268,7 +270,7 @@ function BatchDetail() {
     if (!window.confirm(`确认批次内 ${pendingCount} 位客户的价格？此操作只确认价格并生成未付账单，不会扣款。`)) return;
     setConfirmAllBusy(true);
     try {
-      const result: any = await confirmAllPrices({ data: { batchId } });
+      const result: any = await confirmAllPrices({ data: { batchId, billingScope: billScope } });
       if (result.invoice_failed?.length) {
         toast.error(
           `已确认 ${result.confirmed_count} 位，但 ${result.invoice_failed.length} 位账单生成失败：${result.invoice_failed
@@ -314,7 +316,7 @@ function BatchDetail() {
       return;
     setBulkDeductBusy(true);
     try {
-      const r: any = await bulkDeduct({ data: { batchId } });
+      const r: any = await bulkDeduct({ data: { batchId, billingScope: billScope } });
       const parts = [`结清 ${r.settled.length}`];
       if (r.skipped_insufficient.length) parts.push(`余额不足跳过 ${r.skipped_insufficient.length}`);
       if (r.skipped_already_paid.length) parts.push(`已结清 ${r.skipped_already_paid.length}`);
@@ -371,6 +373,7 @@ function BatchDetail() {
   const [drawerCustomer, setDrawerCustomer] = useState<string | null>(null);
   const [deductState, setDeductState] = useState<{
     user_id: string;
+    billing_scope: BillingScope;
     customer_code: string;
     balance: number;
     subtotal: number;
@@ -818,7 +821,7 @@ function BatchDetail() {
               className="inline-flex items-center gap-1.5 text-sm font-semibold text-slate-200 hover:text-brand"
             >
               {custAcctOpen ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
-              按客户号账单（{fee_summary.per_customer.length} 个客户）
+              {billingScopeLabel(billScope)}账单（{fee_summary.per_customer.filter((c: any) => c.billing_scope === billScope).length} 个客户）
             </button>
           }
           action={
@@ -877,6 +880,8 @@ function BatchDetail() {
             </div>
           ) : (
             <>
+              <div className="mb-3 flex gap-2">{(['standard','commercial'] as BillingScope[]).map(scope => <button key={scope} onClick={() => setBillScope(scope)} className={`rounded-lg border px-3 py-2 text-xs ${billScope === scope ? 'border-brand bg-brand/20 text-brand' : 'border-white/10 text-slate-400'}`}>{billingScopeLabel(scope)}独立账单（{fee_summary.per_customer.filter((c: any) => c.billing_scope === scope).length}）</button>)}</div>
+              {billScope === 'commercial' && <p className="mb-3 text-xs text-amber-300">先核对 HS Code → 确认商业价格 → 独立付款。派送费、检查费、折扣只计入本张商业账单。</p>}
               <input
                 value={custAcctSearch}
                 onChange={(e) => setCustAcctSearch(e.target.value)}
@@ -885,9 +890,10 @@ function BatchDetail() {
               />
               {(() => {
                 const q = custAcctSearch.trim().toLowerCase();
+                const scopedCustomers = fee_summary.per_customer.filter((c: any) => c.billing_scope === billScope);
                 const filteredCustomers = !q
-                  ? fee_summary.per_customer
-                  : fee_summary.per_customer.filter((c: any) =>
+                  ? scopedCustomers
+                  : scopedCustomers.filter((c: any) =>
                       [c.customer_code, c.customer_name, c.route_code].some((v) =>
                         String(v ?? "").toLowerCase().includes(q),
                       ),
@@ -965,6 +971,7 @@ function BatchDetail() {
                           onClick={() => {
                             setDeductState({
                               user_id: c.user_id,
+                              billing_scope: c.billing_scope,
                               customer_code: c.customer_code,
                               balance: Number(c.balance_cad ?? 0),
                               subtotal: Number(c.confirmed_invoice_total_cad ?? c.subtotal_cad ?? 0),
@@ -1524,6 +1531,7 @@ function BatchDetail() {
                                   data: {
                                     batchId,
                                     userId: deductState.user_id,
+                                    billingScope: deductState.billing_scope,
                                     amountCad: finalAmt,
                                     discountCad: 0,
                                     note: `批次 ${batch.batch_no} 扣款`,
@@ -1533,6 +1541,7 @@ function BatchDetail() {
                                   data: {
                                     batchId,
                                     userId: deductState.user_id,
+                                    billingScope: deductState.billing_scope,
                                     method: deductMethod,
                                     amountCad: finalAmt,
                                     discountCad: 0,
@@ -1687,7 +1696,7 @@ function BatchInvoicesPanel({ batchNo }: { batchNo: string }) {
       <div className="flex items-center gap-2 border-b border-white/5 px-4 py-3 text-sm font-semibold">
         <Wallet className="h-4 w-4 text-blue-400" />
         批次账单（{items.length}）
-        <span className="text-[11px] font-normal text-slate-500">价格确认后每位客户自动生成一张账单</span>
+        <span className="text-[11px] font-normal text-slate-500">商业／普通线路分别确认、生成账单和付款</span>
       </div>
       {q.isLoading ? (
         <div className="py-8 text-center">
@@ -1709,7 +1718,7 @@ function BatchInvoicesPanel({ batchNo }: { batchNo: string }) {
           <tbody className="divide-y divide-white/5">
             {items.map((r) => (
               <tr key={r.id} className="hover:bg-white/[0.03]">
-                <td className="px-4 py-2.5 font-mono text-xs">{r.invoice_no}</td>
+                <td className="px-4 py-2.5 font-mono text-xs">{r.invoice_no}<div className="text-slate-400">{billingScopeLabel(r.billing_scope)}</div></td>
                 <td className="px-4 py-2.5 text-xs">
                   {r.customer?.full_name ?? r.customer?.email ?? "—"}
                   <span className="ml-1 font-mono text-[10px] text-slate-500">{r.customer?.customer_code}</span>

@@ -1,3 +1,4 @@
+import { billingScopeLabel, validBillingScope } from '@/lib/billing-scope';
 import { useEffect, useMemo, useState } from "react";
 import { useServerFn } from "@tanstack/react-start";
 import { useQueryClient } from "@tanstack/react-query";
@@ -39,13 +40,14 @@ export function CustomerDrawer({ batchId, customerCode, customerData, canEdit, o
   const [hsMessage,setHsMessage]=useState("");
   const onSaveHs=async(name:string)=>{
     setHsBusy(true);setHsMessage("");
-    try {const result=await saveHs({data:{batchId,customerCode,name,hsCode}});setHsEditing(null);setHsMessage(`已保存编码，更新 ${result.waybills} 票运单及相关费用快照`);await qc.invalidateQueries({queryKey:["admin-batch",batchId]});await qc.invalidateQueries({queryKey:["admin-batches"]});}
+    try {const result=await saveHs({data:{batchId,customerCode,billingScope:validBillingScope(customerData?.billing_scope),name,hsCode}});setHsEditing(null);setHsMessage(`已保存编码，更新 ${result.waybills} 票运单及相关费用快照。${result.notices.join('；')}`);await qc.invalidateQueries({queryKey:["admin-batch",batchId]});await qc.invalidateQueries({queryKey:["admin-batches"]});}
     catch(e:any){setHsMessage(e.message);}
     finally{setHsBusy(false);}
   };
   const [refreshingSnap, setRefreshingSnap] = useState(false);
 
   const c = customerData ?? {};
+  const billingScope = validBillingScope(c.billing_scope);
   const waybills = (c.waybills ?? []) as any[];
   const cartons = (c.cartons ?? []) as any[];
   const pallets = (c.pallets ?? []) as any[];
@@ -101,7 +103,7 @@ export function CustomerDrawer({ batchId, customerCode, customerData, canEdit, o
   const onSave = async () => {
     setBusy(true);
     try {
-      await saveDraft({ data: { batchId, customerCode, deliveryCad: deliveryAmt, inspectionCad: inspAmt, discountCad: discAmt } });
+      await saveDraft({ data: { batchId, customerCode, billingScope, deliveryCad: deliveryAmt, inspectionCad: inspAmt, discountCad: discAmt } });
       await qc.refetchQueries({ queryKey: ["admin-batch", batchId] });
       await qc.invalidateQueries({ queryKey: ["admin-batches"] });
       alert("费用已保存并重新计算；价格确认状态未改变");
@@ -120,9 +122,9 @@ export function CustomerDrawer({ batchId, customerCode, customerData, canEdit, o
       // 取消确认（确认→未确认）此刻客户仍是已确认状态，调它必然报错、且从没必要：
       // 取消确认不改费用，只是解冻；要改费用请取消确认后单独走「保存」。
       if (next) {
-        await saveDraft({ data: { batchId, customerCode, deliveryCad: deliveryAmt, inspectionCad: inspAmt, discountCad: discAmt } });
+        await saveDraft({ data: { batchId, customerCode, billingScope, deliveryCad: deliveryAmt, inspectionCad: inspAmt, discountCad: discAmt } });
       }
-      const r: any = await setConfirmedFn({ data: { batchId, customerCode, confirmed: next } });
+      const r: any = await setConfirmedFn({ data: { batchId, customerCode, billingScope, confirmed: next } });
       setConfirmed(next);
       await qc.invalidateQueries({ queryKey: ["admin-batch", batchId] });
       await qc.invalidateQueries({ queryKey: ["admin-batches"] });
@@ -184,6 +186,7 @@ export function CustomerDrawer({ batchId, customerCode, customerData, canEdit, o
         const r: any = await deduct({
           data: {
             batchId,
+            billingScope,
             userId: c.user_id,
             amountCad: finalDeduct,
             discountCad: 0,
@@ -195,6 +198,7 @@ export function CustomerDrawer({ batchId, customerCode, customerData, canEdit, o
         const r: any = await deductOffline({
           data: {
             batchId,
+            billingScope,
             userId: c.user_id,
             method,
             amountCad: finalDeduct,

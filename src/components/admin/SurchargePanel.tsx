@@ -1,3 +1,4 @@
+import {type BillingScope} from '@/lib/billing-scope';
 import { useState } from "react";
 import { useServerFn } from "@tanstack/react-start";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -36,8 +37,9 @@ export function SurchargePanel({ scope, id, canEdit = true, showCustomerField, t
   const updFn = useServerFn(updateSurcharge);
   const delFn = useServerFn(deleteSurcharge);
 
-  const key = ["surcharges", scope, id];
-  const q = useQuery({ queryKey: key, queryFn: () => fetchList({ data: { scope, id } }) });
+  const [billingScope,setBillingScope] = useState<BillingScope>("standard");
+  const key = ["surcharges", scope, id, billingScope];
+  const q = useQuery({ queryKey: key, queryFn: () => fetchList({ data: { scope, id, billingScope } }) });
 
   const [open, setOpen] = useState(defaultOpen ?? !collapsible);
   const [adding, setAdding] = useState(false);
@@ -62,7 +64,7 @@ export function SurchargePanel({ scope, id, canEdit = true, showCustomerField, t
     setBusy(true);
     try {
       await addFn({ data: {
-        scope, id,
+        scope, id, billingScope,
         amount_cny: amt,
         note: form.note,
         customer_code: showCustomerField ? (form.customer_code.trim() || null) : null,
@@ -126,6 +128,7 @@ export function SurchargePanel({ scope, id, canEdit = true, showCustomerField, t
     )}>
       {!showBody ? null : (
         <>
+      {scope === "batch" && <select aria-label="附加费账单类别" value={billingScope} onChange={e=>{setBillingScope(e.target.value as BillingScope);setEditingId(null);setAdding(false);}} className="mb-3 rounded border border-white/20 bg-slate-900 p-2"><option value="standard">普通线路账单</option><option value="commercial">商业线路账单</option></select>}
       {q.isLoading && <div className="py-4"><Loader2 className="mx-auto h-4 w-4 animate-spin text-slate-500"/></div>}
       {q.isError && <div className="text-xs text-rose-400">{(q.error as Error).message}</div>}
 
@@ -246,7 +249,7 @@ export function SurchargePanel({ scope, id, canEdit = true, showCustomerField, t
         </>
       )}
       {showBulk && (
-        <BulkDeliveryFeeDialog
+        <BulkDeliveryFeeDialog billingScope={billingScope}
           batchId={id}
           onClose={() => setShowBulk(false)}
           onApplied={refresh}

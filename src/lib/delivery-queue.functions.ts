@@ -424,7 +424,11 @@ export async function loadDeliveryGroups(status: string, customerCode?: string) 
       if ((result.data ?? []).length < 500) break;
     }
     const batchMap = new Map(batches.map(b=>[b.id,b]));
-    const settlementMap = new Map(settlements.map(st=>[st.batch_id + ':' + st.customer_code,st]));
+    const settlementMap = new Map<string, any[]>();
+    for (const st of settlements) {
+      const key = st.batch_id + ':' + st.customer_code;
+      settlementMap.set(key, [...(settlementMap.get(key) ?? []), st]);
+    }
 
     // Enrich with profile / default address / wallet
     const userIds = Array.from(groups.values())

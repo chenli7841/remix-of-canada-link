@@ -1479,6 +1479,8 @@ interface BatchDutyItem {
   duty_cad: number;
 }
 interface Batch {
+  billing_scope: "standard" | "commercial";
+  billing_key: string;
   chargeable_weight_kg?: number | null;
   batch_id: string;
   batch_no: string;
@@ -1519,7 +1521,7 @@ function BatchesTab({ onJump }: { onJump: (t: Tab) => void }) {
   const batches = batchesData ? ((batchesData as any).batches as Batch[]) : null;
   const load = () => qc.invalidateQueries({ queryKey: MY_BATCHES_QK });
 
-  const pay = async (batchId: string, batchNo: string, amountCad: number) => {
+  const pay = async (batchId: string, batchNo: string, amountCad: number, billingScope: "standard" | "commercial") => {
     if (
       !confirm(
         tr(
@@ -1529,8 +1531,8 @@ function BatchesTab({ onJump }: { onJump: (t: Tab) => void }) {
       )
     )
       return;
-    setPaying(batchId);
-    const data: any = await doPay({ data: { batchId, amountCad } }).catch((e: any) => ({
+    setPaying(`${batchId}::${billingScope}`);
+    const data: any = await doPay({ data: { batchId, amountCad, billingScope } }).catch((e: any) => ({
       ok: false,
       reason: e.message,
     }));
@@ -1642,7 +1644,7 @@ function BatchesTab({ onJump }: { onJump: (t: Tab) => void }) {
         </div>
       )}
       {visible.map((b) => (
-        <BatchCard key={b.batch_id} b={b} lang={lang} tr={tr} paying={paying} onPay={pay} />
+        <BatchCard key={b.billing_key} b={b} lang={lang} tr={tr} paying={paying} onPay={pay} />
       ))}
     </div>
   );
@@ -1659,7 +1661,7 @@ function BatchCard({
   lang: "zh" | "en";
   tr: (zh: string, en: string) => string;
   paying: string | null;
-  onPay: (batchId: string, batchNo: string, amountCad: number) => void;
+  onPay: (batchId: string, batchNo: string, amountCad: number, billingScope: "standard" | "commercial") => void;
 }) {
   const isAir = b.shipping_method === "air";
   const [trackOpen, setTrackOpen] = useState(false);
@@ -1679,7 +1681,7 @@ function BatchCard({
         </span>
         <div className="min-w-0">
           <div className="flex items-center gap-2">
-            <span className="font-display text-sm font-bold">{b.batch_no}</span>
+            <span className="font-display text-sm font-bold">{b.batch_no} · {b.billing_scope === "commercial" ? tr("商业线路账单", "Commercial bill") : tr("普通线路账单", "Standard bill")}</span>
             {(() => {
               const [zh, en, cls] = BATCH_STATUS_LABELS[b.status];
               return <span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${cls}`}>{tr(zh, en)}</span>;
@@ -1923,11 +1925,11 @@ function BatchCard({
             </span>
           </div>
           <button
-            disabled={paying === b.batch_id}
-            onClick={() => onPay(b.batch_id, b.batch_no, b.subtotal_cad ?? 0)}
+            disabled={paying === b.billing_key}
+            onClick={() => onPay(b.batch_id, b.batch_no, b.subtotal_cad ?? 0, b.billing_scope)}
             className="ml-auto inline-flex items-center gap-2 rounded-full bg-cta-gradient px-5 py-2 text-xs font-semibold text-cta-foreground shadow-elevated transition hover:brightness-110 disabled:opacity-50"
           >
-            {paying === b.batch_id ? (
+            {paying === b.billing_key ? (
               <Loader2 className="h-3.5 w-3.5 animate-spin" />
             ) : (
               <CreditCard className="h-3.5 w-3.5" />
@@ -2251,6 +2253,8 @@ function InventoryTab() {
 interface MyItem {
   id: string;
   name: string;
+  name_en?: string | null;
+  hs_alias_conflicts?: string[];
   hs_code: string;
   sku: string | null;
   declared_value_cad: number;
@@ -2354,6 +2358,7 @@ function MyItemsTab() {
     const payload = {
       user_id: user.id,
       name: editing.name.trim(),
+      name_en: editing.name_en?.trim() || null,
       hs_code: hsCode,
       sku: editing.sku?.trim() || null,
       declared_value_cad: editing.declared_value_cad ?? 0,
@@ -2398,8 +2403,8 @@ function MyItemsTab() {
           <h2 className="font-display text-xl font-bold">{tr("我的物品", "My items")}</h2>
           <p className="mt-1 text-xs text-ink-soft">
             {tr(
-              "保存常用物品信息，申请集运时可直接复用；新增的 HS 编码会同步进入报关编码库",
-              "Save reusable item details for forwarding requests — new HS codes are synced into the customs code library",
+              "商业线路手动录入的新物品会自动保存；有效 HS 编码对应的中英文品名会追加到编码库别名中",
+              "New items entered on commercial routes are saved automatically. Names are added as aliases of valid HS codes.",
             )}
           </p>
         </div>
@@ -2418,13 +2423,17 @@ function MyItemsTab() {
             {isNew ? tr("新增物品", "New item") : tr("编辑物品", "Edit item")}
           </div>
           <div className="grid gap-3 sm:grid-cols-3">
-            <Field label={tr("物品名称", "Item name")} full>
+            <Field label={tr("物品名称／中文名", "Item name / Chinese name")} full>
               <input
                 className={inputCls}
                 value={editing.name ?? ""}
                 onChange={(e) => setEditing({ ...editing, name: e.target.value })}
               />
             </Field>
+            <Field label={tr("英文商品名", "English item name")} full>
+              <input className={inputCls} value={editing.name_en ?? ""} onChange={(e) => setEditing({ ...editing, name_en: e.target.value })} />
+            </Field>
+            {!!editing.hs_alias_conflicts?.length && <p className="text-sm text-amber-700">{tr("以下名称已关联其他 HS 编码，请联系客服核对：", "These names are linked to another HS code; contact support: ")}{editing.hs_alias_conflicts.join("、")}</p>}
             <Field label="HS Code">
               <HsCodeInput value={editing.hs_code} onChange={(digits) => setEditing({ ...editing, hs_code: digits })} />
             </Field>
@@ -2570,6 +2579,8 @@ function MyItemsTab() {
                 </span>
                 <div className="min-w-0">
                   <div className="font-semibold">{it.name}</div>
+                  {it.name_en && <div className="text-sm text-ink-soft">{it.name_en}</div>}
+                  {!!it.hs_alias_conflicts?.length && <div className="text-xs text-amber-700">{tr("HS 别名待核对：", "HS aliases need review: ")}{it.hs_alias_conflicts.join("、")}</div>}
                   <div className="flex flex-wrap gap-2 text-[11px] text-ink-soft">
                     <span className="font-mono">HS: {it.hs_code}</span>
                     {it.sku && <span className="font-mono">· SKU: {it.sku}</span>}
