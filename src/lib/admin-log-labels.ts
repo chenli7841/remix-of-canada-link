@@ -4,6 +4,7 @@ const actions: Record<string, string> = {
   update_delivery_extra_fee: "修改派送额外费用",
   create: "创建", update: "修改", delete: "删除", save: "保存", set: "设置", add: "添加", cancel: "取消",
   confirm: "确认", lock: "锁定", unlock: "解锁", split: "拆分", merge: "合并", refund: "退款",
+  batch_container_split: "拆分本批次装载关系", batch_container_restore: "恢复本批次装载关系",
   create_forwarding: "创建集运单", admin_create_forwarding: "代客户创建集运单", create_from_forwarding: "从集运单创建运单",
   intake: "入库计费", intake_received: "扫码入库", inventory_intake: "库存入库", intake_overwrite_rebuild: "重新入库并更新包裹",
   change_route: "变更线路及目的地", update_dims: "修改尺寸及重量", measure_dims: "测量尺寸及重量",

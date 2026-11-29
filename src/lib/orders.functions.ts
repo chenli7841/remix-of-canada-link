@@ -2998,14 +2998,10 @@ export const getBatchDetail = createServerFn({ method: "POST" })
   .handler(async ({ data, context }) => {
     await assertStaff(context.supabase, context.userId);
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
-    const [batchR, directWaybillsR, logsR, allCntR] = await Promise.all([
+    const { loadBatchPacking } = await import('./batch-packing.server');
+    const packing = await loadBatchPacking(supabaseAdmin, data.batchId);
+    const [batchR, logsR] = await Promise.all([
       supabaseAdmin.from("batches").select("*").eq("id", data.batchId).maybeSingle(),
-      supabaseAdmin
-        .from("waybills")
-        .select("*")
-        .eq("assigned_batch_id", data.batchId)
-        .is("carton_id", null)
-        .is("pallet_id", null),
       supabaseAdmin
         .from("admin_action_logs")
         .select("*")
@@ -3013,14 +3009,10 @@ export const getBatchDetail = createServerFn({ method: "POST" })
         .eq("entity_id", data.batchId)
         .order("created_at", { ascending: false })
         .limit(50),
-      supabaseAdmin
-        .from("waybills")
-        .select("id", { count: "exact", head: true })
-        .eq("assigned_batch_id", data.batchId),
     ]);
     if (!batchR.data) throw new Error("Batch not found");
 
-    const wbList = (directWaybillsR.data ?? []) as any[];
+    const wbList = packing.waybills.filter((w: any) => !w.carton_id && !w.pallet_id);
     const wbOrderIds = Array.from(new Set(wbList.map((w) => w.order_id).filter(Boolean)));
     const wbFwdIds = Array.from(new Set(wbList.map((w) => w.forwarding_id).filter(Boolean)));
     const [wbOrdersR, wbFwdR] = await Promise.all([
@@ -3093,9 +3085,10 @@ export const getBatchDetail = createServerFn({ method: "POST" })
 
     return {
       batch: batchR.data,
+      split_records: packing.records,
       waybills,
       logs: logsR.data ?? [],
-      waybill_total: (allCntR as any).count ?? waybills.length,
+      waybill_total: packing.waybills.length,
     };
   });
 

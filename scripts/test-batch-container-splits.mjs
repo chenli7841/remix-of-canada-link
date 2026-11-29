@@ -1,0 +1,55 @@
+import { PGlite } from '../outputs/db-test-runtime/node_modules/@electric-sql/pglite/dist/index.js';
+import fs from 'node:fs';
+import ts from 'typescript';
+import assert from 'node:assert/strict';
+async function moduleAt(path) {
+  const js = ts.transpileModule(fs.readFileSync(path,'utf8'), { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText;
+  return import('data:text/javascript;base64,'+Buffer.from(js).toString('base64'));
+}
+const {projectBatchPacking} = await moduleAt('src/lib/batch-packing.ts');
+const {allocateContainerFreight} = await moduleAt('src/lib/freight-allocation.ts');
+const id=n=>`00000000-0000-0000-0000-${String(n).padStart(12,'0')}`;
+const db=new PGlite();
+try {
+  await db.exec(`create role anon; create role authenticated; create role service_role;
+  create function has_role(uuid,text) returns boolean language sql as 'select $1 = ''${id(9)}''::uuid';
+  create table batches(id uuid primary key);
+  create table pallets(id uuid primary key,pallet_no text,batch_id uuid,billing_mode text,self_freight_cad numeric);
+  create table cartons(id uuid primary key,carton_no text,batch_id uuid,pallet_id uuid,billing_mode text,self_freight_cad numeric);
+  create table waybills(id uuid primary key,waybill_no text,assigned_batch_id uuid,carton_id uuid,pallet_id uuid,freight_cad numeric);
+  create table invoices(id uuid,total_cad numeric,payment_status text);
+  create table admin_action_logs(entity_type text,entity_id uuid,action text,before jsonb,after jsonb,operator_id uuid,operator_name text,note text);
+  insert into batches values('${id(1)}'),('${id(2)}');
+  insert into pallets values('${id(3)}','P1','${id(1)}','merged',100);
+  insert into cartons values('${id(4)}','C1',null,'${id(3)}','merged',60);
+  insert into waybills values('${id(5)}','W1',null,'${id(4)}','${id(3)}',20),('${id(6)}','W2',null,null,'${id(3)}',30);
+  insert into invoices values('${id(8)}',100,'paid');`);
+  await db.exec(fs.readFileSync('supabase/migrations/20261129210000_batch_container_split_records.sql','utf8'));
+  const read=async t=>(await db.query(`select * from ${t}`)).rows;
+  const before=await Promise.all(['pallets','cartons','waybills','invoices'].map(read));
+  const call=(type,c,split=true,b=id(1),actor=id(9))=>db.query('select set_batch_container_split_record($1,$2,$3,$4,$5,$6)',[b,type,c,split,actor,'test']);
+  const view=async()=>projectBatchPacking(id(1),await read('pallets'),await read('cartons'),await read('waybills'),await read('batch_container_split_records'));
+  const total=()=>[...allocateContainerFreight(before[2],before[1],before[0]).values()].reduce((s,x)=>s+x.freight_cad,0);
+  assert.equal(total(),100);
+  await call('pallet',id(3));
+  let v=await view();
+  assert.equal(v.pallets.length,0); assert.equal(v.cartons[0].pallet_id,null);
+  assert.equal(v.waybills.filter(w=>!w.carton_id&&!w.pallet_id).length,1);
+  await call('pallet',id(3)); assert.equal((await read('admin_action_logs')).length,1,'retry is idempotent');
+  await call('carton',id(4)); v=await view();
+  assert.equal(v.cartons.length,0); assert.equal(v.waybills.filter(w=>!w.carton_id&&!w.pallet_id).length,2);
+  assert.deepEqual(await Promise.all(['pallets','cartons','waybills','invoices'].map(read)),before,'global edges, charges and paid invoice unchanged');
+  assert.equal(total(),100,'merged pallet still controls freight');
+  await call('pallet',id(3),false); v=await view();
+  assert.equal(v.pallets.length,1); assert.ok(v.waybills.every(w=>w.pallet_id===id(3))); assert.equal(v.cartons.length,0,'carton split remains independent');
+  await call('carton',id(4),false); v=await view();assert.equal(v.cartons[0].pallet_id,id(3));
+  await assert.rejects(call('pallet',id(3),true,id(2)),/不属于当前批次/);
+  await assert.rejects(call('pallet',id(3),true,id(1),id(8)),/主管/);
+  await db.exec('begin');await call('pallet',id(3));await db.exec('rollback');assert.equal((await read('batch_container_split_records')).length,0,'atomic rollback');
+  const original=JSON.stringify(before);
+  projectBatchPacking(id(2),before[0],before[1],before[2],[{batch_id:id(1),container_type:'pallet',container_id:id(3)}]);
+  assert.equal(JSON.stringify(before),original,'projection does not mutate input');
+  await call('pallet',id(3));await db.query('update pallets set batch_id=$1 where id=$2',[id(2),id(3)]);
+  assert.equal((await view()).records.length,0,'split does not leak into another batch');
+  console.log('PASS: nested batch-only split/restore, unchanged merged freight and paid invoices, no global writes, idempotence, authorization, wrong batch rejection, rollback, batch isolation');
+} finally { await db.close(); }

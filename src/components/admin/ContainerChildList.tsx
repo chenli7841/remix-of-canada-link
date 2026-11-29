@@ -89,7 +89,7 @@ export function WaybillCompactList({
                   <td><PaymentTag v={w.payment_status}/></td>
                   <td className="font-mono text-xs text-amber-300">{ck ? ck.toFixed(3) : "—"} kg</td>
                   <td className="text-right font-mono text-xs font-semibold text-emerald-300">CA${total.toFixed(2)}</td>
-                  {onKick && (
+                  {onKick && !(w as any)._batch_split_origin && (
                     <td className="text-right">
                       <button
                         onClick={async (e) => { e.stopPropagation(); if (confirm(`确认将运单 ${w.waybill_no} 踢出？`)) await onKick(w); }}
@@ -146,12 +146,15 @@ export type CartonRow = {
 export function CartonCompactList({
   cartons,
   onKick,
+  onSplit,
 }: {
   cartons: CartonRow[];
+  onSplit?: (c: CartonRow) => Promise<void> | void;
   onKick?: (c: CartonRow) => Promise<void> | void;
 }) {
   const [open, setOpen] = useState<Record<string, boolean>>({});
   if (!cartons.length) return <div className="py-6 text-center text-xs text-slate-500">暂无 · 点击 "扫码加入"</div>;
+  const hasActions = !!(onKick || onSplit);
   return (
     <table className="w-full text-sm">
       <thead className="text-left text-[11px] uppercase text-slate-500">
@@ -163,7 +166,7 @@ export function CartonCompactList({
           <th>付款</th>
           <th>计费重</th>
           <th className="text-right">总费用</th>
-          {onKick && <th></th>}
+          {hasActions && <th></th>}
         </tr>
       </thead>
       <tbody className="divide-y divide-white/5">
@@ -172,7 +175,7 @@ export function CartonCompactList({
           const total = c.billing_mode === "merged"
             ? Number(c.with_customer_total_cad ?? 0)
             : Number(c.without_customer_total_cad ?? 0);
-          const colSpan = onKick ? 6 : 5;
+          const colSpan = hasActions ? 7 : 6;
           return (
             <Fragment key={c.id}>
               <tr className="cursor-pointer hover:bg-white/[0.03]" onClick={() => setOpen((o) => ({ ...o, [c.id]: !o[c.id] }))}>
@@ -186,13 +189,15 @@ export function CartonCompactList({
                 <td><PaymentTag v={c.payment_status}/></td>
                 <td className="font-mono text-xs text-amber-300">{c.chargeable_weight_kg != null ? `${Number(c.chargeable_weight_kg).toFixed(3)} kg` : "—"}</td>
                 <td className="text-right font-mono text-xs font-semibold text-emerald-300">CA${total.toFixed(2)}</td>
-                {onKick && (
+                {hasActions && (
                   <td className="text-right">
+                    {onSplit && <button onClick={async (e) => { e.stopPropagation(); await onSplit(c); }} className="mr-1 rounded-md border border-amber-500/30 px-2 py-0.5 text-[10px] text-amber-300">本批次拆分</button>}
+                    {onKick && !(c as any)._batch_split_origin && (
                     <button
                       onClick={async (e) => { e.stopPropagation(); if (confirm(`确认将箱号 ${c.carton_no} 踢出？`)) await onKick(c); }}
                       className="rounded-md border border-rose-500/30 px-2 py-0.5 text-[10px] text-rose-300 hover:bg-rose-500/10">
                       踢出
-                    </button>
+                    </button>)}
                   </td>
                 )}
               </tr>
@@ -292,7 +297,7 @@ export function PalletCompactList({
                       <button
                         onClick={async (e) => { e.stopPropagation(); await onSplit(p); }}
                         className="mr-1 rounded-md border border-amber-500/30 px-2 py-0.5 text-[10px] text-amber-300 hover:bg-amber-500/10">
-                        拆分
+                        本批次拆分
                       </button>
                     )}
                     {onKick && (

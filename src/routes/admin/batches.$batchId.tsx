@@ -1,3 +1,4 @@
+import { setBatchContainerSplit } from '@/lib/batch-container-splits.functions';
 import { RelatedActionLogs } from "@/components/admin/EntityActionLogs";
 import {SPECIAL_HANDLING_BATCH_ID} from '@/lib/special-handling';
 import { ResponsiveTable } from "@/components/admin/ResponsiveTable";
@@ -31,7 +32,6 @@ import {
   updateCarton,
   updatePallet,
   getContainerLabelData,
-  splitPallet,
 } from "@/lib/cartons.functions";
 import { getMyRoles } from "@/lib/admin.functions";
 import { listBatchInvoices } from "@/lib/invoices.functions";
@@ -104,7 +104,7 @@ function BatchDetail() {
   const confirmAllPrices = useServerFn(confirmAllBatchPrices);
   const refreshAllSnapshots = useServerFn(refreshBatchAllSnapshots);
   const [refreshingAllSnap, setRefreshingAllSnap] = useState(false);
-  const doSplitPallet = useServerFn(splitPallet);
+  const setSplit = useServerFn(setBatchContainerSplit);
   const fetchCustomsReadiness = useServerFn(getBatchCustomsReadiness);
   const matchHsCodes = useServerFn(autoMatchBatchHsCodes);
   const parseHbl = useServerFn(extractBatchHbl);
@@ -130,16 +130,27 @@ function BatchDetail() {
   });
   const cartonsQ = useQuery({
     queryKey: ["batch-cartons", batchId],
-    queryFn: () => fetchCartons({ data: { batch_id: batchId, pageSize: 100 } }),
+    queryFn: () => fetchCartons({ data: { batch_id: batchId, pageSize: 100, batchPacking: true } }),
     enabled: ctSectionOpen,
   });
   const palletsQ = useQuery({
     queryKey: ["batch-pallets", batchId],
-    queryFn: () => fetchPallets({ data: { batch_id: batchId, pageSize: 100 } }),
+    queryFn: () => fetchPallets({ data: { batch_id: batchId, pageSize: 100, batchPacking: true } }),
     enabled: plSectionOpen,
   });
   const meQ = useQuery({ queryKey: ["my-roles"], queryFn: () => fetchRoles(), staleTime: 60_000 });
   const canEdit = (meQ.data?.roles ?? []).some((r) => r === "owner" || r === "manager");
+  const changeSplitRecord = async (kind: "pallet" | "carton", id: string, no: string, split = true) => {
+    if (!confirm(`${split ? "拆开本批次内的装载关系" : "恢复本批次内的装载关系"} ${no}？批次外的托盘、箱号、内部关联及计费保持不变。`)) return;
+    try {
+      await setSplit({ data: { batchId, containerType: kind, containerId: id, split } });
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: ["batch-pallets", batchId] }),
+        qc.invalidateQueries({ queryKey: ["batch-cartons", batchId] }),
+        qc.invalidateQueries({ queryKey: ["admin-batch", batchId] }),
+      ]);
+    } catch (e: any) { alert(e.message || "保存失败，请重试"); }
+  };
   const customsQ = useQuery({
     queryKey: ["batch-customs-readiness", batchId],
     queryFn: () => fetchCustomsReadiness({ data: { batchId } }),
@@ -1104,7 +1115,7 @@ function BatchDetail() {
                   className="inline-flex items-center gap-1.5 text-sm font-semibold text-slate-200 hover:text-brand"
                 >
                   {ctSectionOpen ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
-                  箱号 ({ctLoaded ? ctItems.length : "…"}){ctLoaded && ` · CA$${ctTotal.toFixed(2)}`}
+                  箱号 ({ctLoaded ? ctItems.length : "…"}){ctLoaded && ` · 费用参考 CA${ctTotal.toFixed(2)}`}
                 </button>
               }
               action={
@@ -1134,6 +1145,7 @@ function BatchDetail() {
                     />
                     <CartonCompactList
                       cartons={filteredCartons as any}
+                      onSplit={canEdit ? (c) => changeSplitRecord("carton", c.id, c.carton_no) : undefined}
                       onKick={
                         canEdit
                           ? async (c) => {
@@ -1155,7 +1167,7 @@ function BatchDetail() {
                   className="inline-flex items-center gap-1.5 text-sm font-semibold text-slate-200 hover:text-brand"
                 >
                   {plSectionOpen ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
-                  托盘 ({plLoaded ? plItems.length : "…"}){plLoaded && ` · CA$${plTotal.toFixed(2)}`}
+                  托盘 ({plLoaded ? plItems.length : "…"}){plLoaded && ` · 费用参考 CA${plTotal.toFixed(2)}`}
                 </button>
               }
               action={
@@ -1193,18 +1205,7 @@ function BatchDetail() {
                             }
                           : undefined
                       }
-                      onSplit={
-                        canEdit
-                          ? async (p) => {
-                              if (!confirm(`拆分托盘 ${p.pallet_no}？下属箱号/运单将回到批次层级，托盘会被删除。`)) return;
-                              const r = await doSplitPallet({ data: { id: p.id } });
-                              alert(`已拆分：释放 ${r.released_cartons} 箱 / ${r.released_waybills} 单`);
-                              qc.invalidateQueries({ queryKey: ["batch-pallets", batchId] });
-                              qc.invalidateQueries({ queryKey: ["batch-cartons", batchId] });
-                              qc.invalidateQueries({ queryKey: ["admin-batch", batchId] });
-                            }
-                          : undefined
-                      }
+                      onSplit={canEdit ? (p) => changeSplitRecord("pallet", p.id, p.pallet_no) : undefined}
                     />
                   </>
                 ))}
@@ -1212,6 +1213,14 @@ function BatchDetail() {
           </>
         );
       })()}
+
+      {!!detailQ.data?.split_records?.length && <Card title="本批次已拆分（原计费关系保留）">
+        <p className="mb-3 text-xs text-slate-400">拆托盘后，下属箱号和运单在本批次独立显示；拆箱后，运单进入本批次上一级。原托盘、箱号关系仍用于计费，实际费用以上方客户账单为准。</p>
+        {detailQ.data.split_records.map((r: any) => <div key={r.container_type + r.container_id} className="mb-2 rounded-md border border-amber-500/20 p-3 text-xs flex justify-between gap-2">
+          <span>{r.container_type === "pallet" ? "托盘" : "箱号"} {r.container_no} · {fmtDate(r.created_at)}</span>
+          {canEdit && <button className="text-brand" onClick={() => changeSplitRecord(r.container_type, r.container_id, r.container_no, false)}>恢复本批次装载关系</button>}
+        </div>)}
+      </Card>}
 
       <Card title="操作记录">
         <div className="space-y-2 max-h-72 overflow-y-auto">
@@ -1223,6 +1232,7 @@ function BatchDetail() {
                 <span className="text-slate-500">{fmtDate(l.created_at)}</span>
               </div>
               <div className="text-slate-400">操作人：{l.operator_name ?? "—"}</div>
+              {l.note && <div className="mt-1 text-slate-400">{l.note}</div>}
             </div>
           ))}
         </div>

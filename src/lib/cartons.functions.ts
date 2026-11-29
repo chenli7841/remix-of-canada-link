@@ -607,6 +607,7 @@ export const listCartons = createServerFn({ method: "POST" })
       search?: string;
       status?: string;
       batch_id?: string;
+      batchPacking?: boolean;
       pallet_id?: string;
       customer_code?: string;
       route_code?: string;
@@ -647,7 +648,15 @@ export const listCartons = createServerFn({ method: "POST" })
     if (data.batch_id) q = q.eq("batch_id", data.batch_id);
     if (data.pallet_id) q = q.eq("pallet_id", data.pallet_id);
 
-    const { data: rows, error, count } = await q.range((page - 1) * pageSize, page * pageSize - 1);
+    let result: any;
+    let packing: any = null;
+    if (data.batchPacking && data.batch_id) {
+      const { loadBatchPacking } = await import('./batch-packing.server');
+      packing = await loadBatchPacking(supabaseAdmin, data.batch_id);
+      const projected = packing.cartons.filter((c: any) => !c.pallet_id);
+      result = { data: projected, count: projected.length, error: null };
+    } else result = await q.range((page - 1) * pageSize, page * pageSize - 1);
+    const { data: rows, error, count }: { data: any[]; error: any; count: number } = result;
     if (error) throw new Error(error.message);
     const ids = (rows ?? []).map((r: any) => r.id);
     const palletIds = Array.from(new Set((rows ?? []).map((r: any) => r.pallet_id).filter(Boolean)));
@@ -1168,6 +1177,7 @@ export const listPallets = createServerFn({ method: "POST" })
       search?: string;
       status?: string;
       batch_id?: string;
+      batchPacking?: boolean;
       customer_code?: string;
       route_code?: string;
       batch_no?: string;
@@ -1206,7 +1216,15 @@ export const listPallets = createServerFn({ method: "POST" })
     if (data.route_code?.trim()) q = q.ilike("route_code", `%${data.route_code.trim()}%`);
     if (data.batch_id) q = q.eq("batch_id", data.batch_id);
 
-    const { data: rows, error, count } = await q.range((page - 1) * pageSize, page * pageSize - 1);
+    let result: any;
+    let packing: any = null;
+    if (data.batchPacking && data.batch_id) {
+      const { loadBatchPacking } = await import('./batch-packing.server');
+      packing = await loadBatchPacking(supabaseAdmin, data.batch_id);
+      const projected = packing.pallets;
+      result = { data: projected, count: projected.length, error: null };
+    } else result = await q.range((page - 1) * pageSize, page * pageSize - 1);
+    const { data: rows, error, count }: { data: any[]; error: any; count: number } = result;
     if (error) throw new Error(error.message);
     const ids = (rows ?? []).map((r: any) => r.id);
     const batchIds = Array.from(new Set((rows ?? []).map((r: any) => r.batch_id).filter(Boolean)));
@@ -1423,42 +1441,11 @@ export const deletePallet = createServerFn({ method: "POST" })
     return { ok: true };
   });
 
+// Fail closed for stale clients of the former destructive batch split.
 export const splitPallet = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((d: { id: string }) => d)
-  .handler(async ({ data, context }) => {
-    await assertStaff(context.supabase, context.userId);
-    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
-    const { data: before } = await supabaseAdmin.from("pallets").select("*").eq("id", data.id).maybeSingle();
-    if (!before) throw new Error("托盘不存在");
-    const batchId = (before as any).batch_id ?? null;
-    // 保留 batch_id：将子箱号/直挂运单从托盘下解绑，但保持其所属批次
-    const { data: cs } = await supabaseAdmin.from("cartons").select("id, carton_no").eq("pallet_id", data.id);
-    const { data: wbs } = await supabaseAdmin.from("waybills").select("id, waybill_no").eq("pallet_id", data.id);
-    const cartonIds = (cs ?? []).map((c: any) => c.id);
-    const wbIds = (wbs ?? []).map((w: any) => w.id);
-    if (cartonIds.length) {
-      await supabaseAdmin.from("cartons").update({ pallet_id: null, batch_id: batchId }).in("id", cartonIds);
-    }
-    if (wbIds.length) {
-      await supabaseAdmin.from("waybills").update({ pallet_id: null, assigned_batch_id: batchId }).in("id", wbIds);
-    }
-    const { error } = await supabaseAdmin.from("pallets").delete().eq("id", data.id);
-    if (error) throw new Error(error.message);
-    const operator_name = await getOperatorName(supabaseAdmin, context.userId);
-    await supabaseAdmin.from("admin_action_logs").insert({
-      entity_type: "pallet",
-      entity_id: data.id,
-      action: "split",
-      before,
-      after: { released_cartons: cs, released_waybills: wbs, batch_id: batchId },
-      operator_id: context.userId,
-      operator_name,
-      note: `拆分托盘 ${(before as any).pallet_no}（释放 ${cartonIds.length} 箱 / ${wbIds.length} 单 → 批次${batchId ? "" : "外"}）并删除托盘`,
-    });
-    if (batchId) await safeMarkDirtyMany(supabaseAdmin, [batchId]);
-    return { ok: true, released_cartons: cartonIds.length, released_waybills: wbIds.length };
-  });
+  .handler(async () => { throw new Error("批次拆分已改为独立装载关系，请刷新页面后重试"); });
 
 // Pallet-side counterpart of mismatchReason above — pallets don't enforce
 // route/pickup/destination matching (that's carton-only, pre-existing), only the
