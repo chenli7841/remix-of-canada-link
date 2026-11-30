@@ -1,6 +1,6 @@
 import { createFileRoute, useNavigate, Link } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, useRef } from "react";
 import { useCart, cartLineKey, type CartLine } from "@/lib/cart";
 import { useApp } from "@/lib/i18n";
 import { supabase } from "@/integrations/supabase/client";
@@ -27,27 +27,7 @@ interface Address {
   country: string;
   is_default: boolean;
 }
-interface RouteRow {
-  id: string;
-  code: string;
-  name_zh: string;
-  name_en: string | null;
-  shipping_method: string;
-  destination_code: string | null;
-  transit_days_min: number | null;
-  transit_days_max: number | null;
-}
-
 const sb = supabase as any;
-
-// Empty/undefined availableRouteCodes means the product isn't restricted — any active route works.
-function allowedCodes(i: CartLine, allCodes: string[]): string[] {
-  // Prefer the routes configured for THIS line's purchase mode (personal vs business),
-  // so a personal item never offers business-only routes and vice versa.
-  const modeCodes = i.purchaseType === "business" ? i.businessRouteCodes : i.personalRouteCodes;
-  if (modeCodes && modeCodes.length > 0) return modeCodes;
-  return i.availableRouteCodes && i.availableRouteCodes.length > 0 ? i.availableRouteCodes : allCodes;
-}
 
 function CheckoutPage() {
   const search = Route.useSearch();
@@ -68,10 +48,9 @@ function CheckoutPage() {
 
   const [addresses, setAddresses] = useState<Address[]>([]);
   const [addrId, setAddrId] = useState<string>("");
-  const [routes, setRoutes] = useState<RouteRow[] | null>(null);
-  const [routeCode, setRouteCode] = useState<string>("");
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
+  const checkoutRequest = useRef<string | null>(null);
   const [quote, setQuote] = useState<any>(null);
   const [quoting, setQuoting] = useState(false);
   const [couponInput, setCouponInput] = useState("");
@@ -90,50 +69,18 @@ function CheckoutPage() {
       });
   }, []);
 
-  const fetchRoutes = useServerFn(listPublicRoutes);
+  // Goods are quoted without a shipping route.
   useEffect(() => {
-    fetchRoutes().then((r: any) => setRoutes(r.items ?? []));
-  }, []);
-
-  // Every selected item is guaranteed (by the cart page) to share at least one route — the
-  // whole point of picking a shared route up front is that ALL lines resolve to the SAME
-  // route_code, so the backend can pool their weight/volume into one chargeable-weight calc
-  // instead of billing each line separately.
-  const allCodes = useMemo(() => (routes ?? []).map((r) => r.code), [routes]);
-  const commonRoutes = useMemo(() => {
-    if (!routes || items.length === 0) return [];
-    const codes =
-      items.reduce<string[] | null>((acc, i) => {
-        const mine = allowedCodes(i, allCodes);
-        return acc === null ? mine : acc.filter((c) => mine.includes(c));
-      }, null) ?? [];
-    return routes.filter((r) => codes.includes(r.code));
-  }, [items, routes, allCodes]);
-
-  useEffect(() => {
-    if (commonRoutes.length > 0 && !commonRoutes.some((r) => r.code === routeCode)) {
-      setRouteCode(commonRoutes[0].code);
-    }
-  }, [commonRoutes, routeCode]);
-
-  const selectedRoute = commonRoutes.find((r) => r.code === routeCode) ?? null;
-
-  // Live quote — an explicit route_code makes every line resolve to the SAME route, so the
-  // backend pools them into one freight calculation instead of resolving a route per product.
-  useEffect(() => {
-    if (items.length === 0 || !routeCode) {
+    if (items.length === 0) {
       setQuote(null);
       return;
     }
     setQuoting(true);
     sb.rpc("quote_shop_order", {
       _payload: {
-        route_code: routeCode,
-        shipping_method: selectedRoute?.shipping_method,
         items: items.map((i) => ({
           slug: i.slug,
           quantity: i.quantity,
-          mode: i.purchaseType,
           variant_id: i.variantId,
         })),
         coupon_code: couponCode || undefined,
@@ -160,7 +107,7 @@ function CheckoutPage() {
         }
       })
       .finally(() => setQuoting(false));
-  }, [routeCode, couponCode, items.map((i) => `${cartLineKey(i)}:${i.quantity}:${i.purchaseType}`).join(",")]);
+  }, [couponCode, items.map((i) => `${cartLineKey(i)}:${i.quantity}:${i.purchaseType}`).join(",")]);
 
   // Mirror the checkout meta (route, coupon, note) into the backend cart so the pre-order
   // is visible to staff and re-priced server-side. Item membership is pushed by the cart
@@ -168,20 +115,21 @@ function CheckoutPage() {
   useEffect(() => {
     if (items.length === 0) return;
     syncServerCart({
-      route_code: routeCode || null,
-      shipping_method: selectedRoute?.shipping_method ?? null,
+      route_code: null,
+      shipping_method: null,
       coupon_code: couponCode || null,
       note: note || null,
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [routeCode, selectedRoute?.shipping_method, couponCode, note, items.length]);
+  }, [couponCode, note, items.length]);
 
   const subtotal = quote?.subtotal_cny ?? items.reduce((s, i) => s + i.priceCNY * i.quantity, 0);
   const freight = quote?.freight_cny ?? 0;
   const customs = quote?.customs_cny ?? 0;
   const insurance = quote?.insurance_cny ?? 0;
   const discount = Number(quote?.discount_cny ?? 0);
-  const total = quote?.total_cny ?? subtotal;
+  const isWholeCart = !!serverCart && items.length === allItems.length && serverCart.items.length === allItems.length;
+  const total = isWholeCart && serverCart?.cart.effective_total_cny != null ? Number(serverCart.cart.effective_total_cny) : quote?.total_cny ?? subtotal;
 
   const applyCoupon = async () => {
     const code = couponInput.trim();
@@ -218,7 +166,6 @@ function CheckoutPage() {
   const placeOrder = async () => {
     if (items.length === 0) return;
     if (!addrId) return toast.error(tr("请先选择收货地址", "Choose a shipping address first"));
-    if (!routeCode) return toast.error(tr("请先选择运输线路", "Choose a shipping route first"));
     // If the backend cart carries a staff price adjustment and this checkout covers the
     // whole cart, order via cart_id so place_shop_order charges the overridden amount.
     const wholeCart =
@@ -239,18 +186,18 @@ function CheckoutPage() {
     try {
       const addr = addresses.find((a) => a.id === addrId);
       const payload: any = {
-        route_code: routeCode,
-        shipping_method: selectedRoute?.shipping_method,
+        checkout_request_id: checkoutRequest.current ?? (checkoutRequest.current = crypto.randomUUID()),
         address_snapshot: addr,
         note: note || null,
       };
       if (wholeCart && serverCart) {
+        const synced = await syncServerCart({ coupon_code: couponCode || null, note: note || null, route_code: null, shipping_method: null });
+        if (!synced) throw new Error(tr("购物车同步失败，请重试", "Cart sync failed; please retry"));
         payload.cart_id = serverCart.cart.id;
       } else {
         payload.items = items.map((i) => ({
           slug: i.slug,
           quantity: i.quantity,
-          mode: i.purchaseType,
           variant_id: i.variantId,
         }));
         if (couponCode) payload.coupon_code = couponCode;
@@ -349,140 +296,9 @@ function CheckoutPage() {
           </section>
 
           <section className="rounded-2xl border border-border bg-surface p-6">
-            <h2 className="mb-4 flex items-center gap-2 font-display text-lg font-bold">
-              <RouteIcon className="h-5 w-5 text-brand" />
-              {tr("运输线路", "Shipping route")}
-            </h2>
-            {routes === null ? (
-              <p className="text-sm text-ink-soft">{tr("加载线路中…", "Loading routes…")}</p>
-            ) : commonRoutes.length === 0 ? (
-              <p className="rounded-xl border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive">
-                {tr(
-                  "所选商品没有共同可用的线路，无法一起结算，请返回购物车分开结算",
-                  "Selected items don't share a common route — go back to cart and check out separately",
-                )}
-              </p>
-            ) : (
-              <div className="grid gap-2 sm:grid-cols-2">
-                {commonRoutes.map((r) => {
-                  const Icon = r.shipping_method === "sea" ? Ship : r.shipping_method === "truck" ? Truck : Plane;
-                  const active = routeCode === r.code;
-                  return (
-                    <button
-                      key={r.code}
-                      onClick={() => setRouteCode(r.code)}
-                      className={`flex items-center gap-3 rounded-xl border p-3 text-left transition ${active ? "border-brand bg-brand/5" : "border-border hover:border-brand/40"}`}
-                    >
-                      <span
-                        className={`grid h-9 w-9 shrink-0 place-items-center rounded-lg ${active ? "bg-brand text-brand-foreground" : "bg-accent text-ink-soft"}`}
-                      >
-                        <Icon className="h-4 w-4" />
-                      </span>
-                      <div className="flex-1">
-                        <div className="font-semibold">{lang === "zh" ? r.name_zh : (r.name_en ?? r.name_zh)}</div>
-                        {(r.transit_days_min || r.transit_days_max) && (
-                          <div className="flex items-center gap-1 text-xs text-ink-soft">
-                            <Clock className="h-3 w-3" />
-                            {r.transit_days_min}-{r.transit_days_max} {tr("天", "days")}
-                          </div>
-                        )}
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
-            )}
+            <h2 className="font-bold">{tr("本次仅支付商品款", "Pay for goods only")}</h2>
+            <p className="mt-2 text-sm text-ink-soft">{tr("线路由仓库入库时选择。运费、关税待量尺称重后计算，在账户运费账单中另行支付。", "The warehouse selects the route at intake. Freight and duty are calculated after measurement and paid separately in your account.")}</p>
           </section>
-
-          {quote?.lines?.length > 0 && (
-            <section className="rounded-2xl border border-border bg-surface p-6">
-              <h2 className="mb-4 font-display text-lg font-bold">{tr("运费明细", "Freight breakdown")}</h2>
-              <div className="space-y-5">
-                {groupLinesByRoute(quote.lines).map((g) => {
-                  const modes = Array.from(new Set(g.lines.map((l: any) => l.mode)));
-                  const modeLabel = modes
-                    .map((m) => (m === "business" ? tr("商业采购", "Business") : tr("个人采购", "Personal")))
-                    .join(" / ");
-                  return (
-                    <div key={g.route_code} className="rounded-xl border border-border">
-                      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-accent/40 px-4 py-2.5">
-                        <div className="flex items-center gap-2 text-sm">
-                          <RouteIcon className="h-4 w-4 text-brand" />
-                          <span className="font-mono font-semibold">{g.route_code}</span>
-                          <span className="rounded-full bg-brand/10 px-2 py-0.5 text-[10px] font-semibold text-brand">
-                            {modeLabel}
-                          </span>
-                          <span className="text-xs text-ink-soft">
-                            · {g.lines.length} {tr("件商品", "items")}
-                          </span>
-                        </div>
-                        <div className="text-xs text-ink-soft">
-                          {tr("线路小计", "Route subtotal")}：
-                          <span className="ml-1 font-semibold text-foreground">{formatPrice(g.subtotal)}</span>
-                        </div>
-                      </div>
-                      <div className="overflow-x-auto">
-                        <table className="w-full text-sm">
-                          <thead className="text-left text-xs text-ink-soft">
-                            <tr>
-                              <th className="px-4 py-2">{tr("商品", "Item")}</th>
-                              <th className="py-2">{tr("箱数", "Cartons")}</th>
-                              <th className="py-2">{tr("计费重", "Chargeable")}</th>
-                              <th className="py-2">{tr("运费", "Freight")}</th>
-                              <th className="py-2">{tr("关税", "Duty")}</th>
-                              <th className="px-4 py-2 text-right">{tr("保险", "Insurance")}</th>
-                            </tr>
-                          </thead>
-                          <tbody>
-                            {g.lines.map((l: any) => {
-                              const it = items.find(
-                                (x) => x.slug === l.slug && (x.variantId ?? null) === (l.variant_id ?? null),
-                              );
-                              return (
-                                <tr key={`${l.slug}::${l.variant_id ?? ""}`} className="border-t border-border">
-                                  <td className="px-4 py-1.5">
-                                    <div className="line-clamp-1">
-                                      {it ? (lang === "zh" ? it.nameZh : it.nameEn) : l.slug}
-                                      {it?.variantLabel && (
-                                        <span className="ml-1 text-[10px] text-ink-soft">({it.variantLabel})</span>
-                                      )}
-                                    </div>
-                                    <div className="text-[10px] text-ink-soft">
-                                      {l.mode === "business" ? tr("商业", "Business") : tr("个人", "Personal")}
-                                    </div>
-                                  </td>
-                                  <td>{Number(l.units ?? 0)}</td>
-                                  <td>{Number(l.chargeable_kg ?? 0).toFixed(2)} kg</td>
-                                  <td>{formatPrice(l.freight_cny)}</td>
-                                  <td>{formatPrice(l.customs_cny)}</td>
-                                  <td className="px-4 text-right">{formatPrice(l.insurance_cny)}</td>
-                                </tr>
-                              );
-                            })}
-                          </tbody>
-                          <tfoot className="text-xs">
-                            <tr className="border-t border-border bg-accent/20">
-                              <td className="px-4 py-2 font-semibold" colSpan={3}>
-                                {tr("线路合计", "Route total")}
-                              </td>
-                              <td className="py-2 font-semibold">{formatPrice(g.freight)}</td>
-                              <td className="py-2 font-semibold">{formatPrice(g.customs)}</td>
-                              <td className="px-4 py-2 text-right font-semibold">{formatPrice(g.insurance)}</td>
-                            </tr>
-                          </tfoot>
-                        </table>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-              {!quote.has_freight_rule && (
-                <p className="mt-3 text-xs text-amber-500">
-                  {tr("部分线路未配置运费规则，运费按 0 计算", "Some routes have no freight rule; freight = 0")}
-                </p>
-              )}
-            </section>
-          )}
 
           <section className="rounded-2xl border border-border bg-surface p-6">
             <h2 className="mb-4 flex items-center gap-2 font-display text-lg font-bold">
@@ -548,28 +364,9 @@ function CheckoutPage() {
           </div>
           <div className="space-y-2 border-t border-border pt-4 text-sm">
             <Row label={tr("商品小计", "Items subtotal")} value={formatPrice(subtotal)} />
-            {quote?.lines?.length > 0 && (
-              <div className="rounded-lg bg-accent/30 p-2.5 space-y-1.5">
-                <div className="text-[11px] font-semibold text-ink-soft">{tr("按线路小计", "By route")}</div>
-                {groupLinesByRoute(quote.lines).map((g) => (
-                  <div key={g.route_code} className="text-xs">
-                    <div className="flex justify-between font-mono">
-                      <span className="text-foreground">{g.route_code}</span>
-                      <span className="font-semibold">{formatPrice(g.freight + g.customs + g.insurance)}</span>
-                    </div>
-                    <div className="flex justify-between text-ink-soft">
-                      <span>{tr("运/税/险", "Frt/Duty/Ins")}</span>
-                      <span>
-                        {formatPrice(g.freight)} / {formatPrice(g.customs)} / {formatPrice(g.insurance)}
-                      </span>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-            <Row label={tr("运费合计", "Shipping")} value={quoting ? "…" : formatPrice(freight)} />
-            <Row label={tr("关税合计", "Duty")} value={quoting ? "…" : formatPrice(customs)} />
-            <Row label={tr("保险合计", "Insurance")} value={quoting ? "…" : formatPrice(insurance)} />
+            <Row label={tr("运费", "Freight")} value={tr("待定", "Pending")} />
+            <Row label={tr("关税", "Duty")} value={tr("待定", "Pending")} />
+            <Row label={tr("保险", "Insurance")} value={tr("待定", "Pending")} />
             {discount > 0 && (
               <Row
                 label={
@@ -582,21 +379,10 @@ function CheckoutPage() {
                 value={(<span className="text-success">-{formatPrice(discount)}</span>) as any}
               />
             )}
-            <Row
-              label={tr("线路", "Route")}
-              value={
-                selectedRoute
-                  ? lang === "zh"
-                    ? selectedRoute.name_zh
-                    : (selectedRoute.name_en ?? selectedRoute.name_zh)
-                  : "—"
-              }
-              muted
-            />
           </div>
           <div className="my-4 h-px bg-border" />
           <div className="flex items-baseline justify-between">
-            <span className="text-sm font-medium">{tr("合计", "Total")}</span>
+            <span className="text-sm font-medium">{tr("本次商品款", "Goods payment")}</span>
             <div className="text-right">
               <div className="font-display text-2xl font-bold text-brand-gradient">{formatPrice(total)}</div>
               <div className="text-xs text-ink-soft">≈ CA${cnyToCad(total).toFixed(2)}</div>
@@ -604,14 +390,14 @@ function CheckoutPage() {
           </div>
           <button
             onClick={placeOrder}
-            disabled={busy || !addrId || !routeCode || quoting || !quote?.ok}
+            disabled={busy || !addrId || quoting || !quote?.ok}
             className="mt-6 flex w-full items-center justify-center gap-2 rounded-full bg-cta-gradient px-6 py-3.5 text-sm font-semibold text-cta-foreground shadow-elevated transition hover:brightness-110 disabled:opacity-50"
           >
             {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
-            {tr("提交订单并付款", "Place order & pay")}
+            {tr("提交订单并支付商品款", "Place order & pay for goods")}
           </button>
           <p className="mt-3 text-center text-[11px] text-ink-soft">
-            {tr("提交后从账户余额扣款并生成账单", "Submit deducts wallet balance and creates an invoice")}
+            {tr("提交后仅扣商品款并生成商品账单；物流费用后续另付", "Only goods are charged now; logistics are paid separately")}
           </p>
         </aside>
       </div>
@@ -626,31 +412,4 @@ function Row({ label, value, muted }: { label: React.ReactNode; value: React.Rea
       <span>{value}</span>
     </div>
   );
-}
-
-interface RouteGroup {
-  route_code: string;
-  lines: any[];
-  subtotal: number;
-  freight: number;
-  customs: number;
-  insurance: number;
-}
-
-function groupLinesByRoute(lines: any[]): RouteGroup[] {
-  const map = new Map<string, RouteGroup>();
-  for (const l of lines) {
-    const code = l.route_code ?? "—";
-    let g = map.get(code);
-    if (!g) {
-      g = { route_code: code, lines: [], subtotal: 0, freight: 0, customs: 0, insurance: 0 };
-      map.set(code, g);
-    }
-    g.lines.push(l);
-    g.subtotal += Number(l.subtotal_cny ?? 0);
-    g.freight += Number(l.freight_cny ?? 0);
-    g.customs += Number(l.customs_cny ?? 0);
-    g.insurance += Number(l.insurance_cny ?? 0);
-  }
-  return Array.from(map.values());
 }

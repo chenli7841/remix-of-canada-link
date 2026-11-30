@@ -57,6 +57,8 @@ function OrderDetail() {
   if (detailQ.isError) return <div className="p-6 text-rose-400">{(detailQ.error as Error).message}</div>;
   const { order, items, waybills, logs, user } = detailQ.data!;
   const addr: any = order.address_snapshot ?? {};
+  const goodsOnly = Number((order as any).shop_billing_version) === 2;
+  const logisticsPending = goodsOnly && !order.freight_snapshot;
 
   const totalWeight = waybills.reduce((s: number, w: any) => s + (Number(w.weight_kg) || 0), 0);
   const totalVolume = waybills.reduce((s: number, w: any) => s + ((Number(w.length_cm) || 0) * (Number(w.width_cm) || 0) * (Number(w.height_cm) || 0)), 0);
@@ -80,7 +82,7 @@ function OrderDetail() {
           <h1 className="font-display text-2xl font-bold">订单 {order.order_no}</h1>
           <div className="mt-1 flex items-center gap-2 text-xs text-slate-400">
             <StatusBadge map={ORDER_STATUS_LABEL} color={ORDER_STATUS_COLOR} value={order.status}/>
-            <span>{order.payment_status === "paid" ? "已支付" : "未支付"}</span>
+            <span>{goodsOnly ? `商品款已付 · ${logisticsPending ? "物流费用待定" : order.payment_status === "paid" ? "物流已付" : "物流未付"}` : order.payment_status === "paid" ? "已支付" : "未支付"}</span>
             <span>· 创建于 {fmtDate(order.created_at)}</span>
           </div>
         </div>
@@ -201,10 +203,10 @@ function OrderDetail() {
           </tbody>
           <tfoot className="border-t border-white/10 text-xs">
             <tr><td colSpan={4} className="py-2 text-right text-slate-400">商品小计</td><td className="text-right">{fmtCNY(order.subtotal_cny)}</td></tr>
-            <tr><td colSpan={4} className="py-1 text-right text-slate-400">运费</td><td className="text-right">{fmtCNY(order.shipping_cny)}</td></tr>
-            <tr><td colSpan={4} className="py-1 text-right text-slate-400">关税</td><td className="text-right">{fmtCNY(order.customs_cny)}</td></tr>
-            <tr><td colSpan={4} className="py-1 text-right text-slate-400">保险</td><td className="text-right">{fmtCNY(order.insurance_cny)}</td></tr>
-            <tr><td colSpan={4} className="py-2 text-right font-semibold text-slate-200">合计</td><td className="text-right font-semibold text-emerald-300">{fmtCNY(order.total_cny)}</td></tr>
+            <tr><td colSpan={4} className="py-1 text-right text-slate-400">运费</td><td className="text-right">{logisticsPending ? "待定" : fmtCNY(order.shipping_cny)}</td></tr>
+            <tr><td colSpan={4} className="py-1 text-right text-slate-400">关税</td><td className="text-right">{logisticsPending ? "待定" : fmtCNY(order.customs_cny)}</td></tr>
+            <tr><td colSpan={4} className="py-1 text-right text-slate-400">保险</td><td className="text-right">{logisticsPending ? "待定" : fmtCNY(order.insurance_cny)}</td></tr>
+            <tr><td colSpan={4} className="py-2 text-right font-semibold text-slate-200">{goodsOnly ? "已付商品款（不含物流费用）" : "合计"}</td><td className="text-right font-semibold text-emerald-300">{fmtCNY(goodsOnly ? (order as any).goods_paid_cny : order.total_cny)}</td></tr>
           </tfoot>
         </ResponsiveTable>
       </Card>

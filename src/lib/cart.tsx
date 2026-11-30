@@ -108,6 +108,7 @@ export interface ServerCart {
     insurance_cny: number;
     discount_cny: number;
     total_cny: number;
+    effective_total_cny?: number;
     needs_route: boolean;
     quoted_at: string | null;
     override_total_cny: number | null;
@@ -303,7 +304,7 @@ export function CartProvider({ children }: { children: ReactNode }) {
   }, [items, hydrated, user, syncServerCart, toPayloadItems]);
 
   const add = (p: Product, qty = 1, variant?: CartVariant) => {
-    const minQty = p.purchaseType === "business" ? Math.max(qty, p.moq ?? 1) : qty;
+    const minQty = Math.max(1, Math.floor(qty));
     const key = cartLineKey({ slug: p.slug, variantId: variant?.id });
     setItems((prev) => {
       const ex = prev.find((i) => cartLineKey(i) === key);
@@ -317,8 +318,8 @@ export function CartProvider({ children }: { children: ReactNode }) {
           image: p.image,
           priceCNY: variant?.priceCNY ?? p.priceCNY,
           weightKg: variant?.weightKg ?? p.weightKg,
-          purchaseType: p.purchaseType,
-          moq: p.moq,
+          purchaseType: "personal",
+          moq: 1,
           packQty: variant?.packQty ?? p.packQty,
           packWeightKg: variant?.packWeightKg ?? p.packWeightKg,
           availableRouteCodes: p.availableRouteCodes ?? [],
@@ -336,14 +337,6 @@ export function CartProvider({ children }: { children: ReactNode }) {
 
   const update = (slug: string, qty: number, variantId?: string) => {
     const key = cartLineKey({ slug, variantId });
-    const line = items.find((i) => cartLineKey(i) === key);
-    if (line?.purchaseType === "business") {
-      // Wholesale items can never drop below their minimum order quantity — clamp
-      // instead of removing, even if the user keeps pressing "-" at the floor.
-      const floor = Math.max(line.moq ?? 1, 1);
-      setItems((prev) => prev.map((i) => (cartLineKey(i) === key ? { ...i, quantity: Math.max(qty, floor) } : i)));
-      return;
-    }
     if (qty <= 0) return remove(slug, variantId);
     setItems((prev) => prev.map((i) => (cartLineKey(i) === key ? { ...i, quantity: qty } : i)));
   };

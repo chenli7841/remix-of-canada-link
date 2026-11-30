@@ -120,6 +120,13 @@ export const saveProduct = createServerFn({ method: "POST" })
     await assertStaff(context.supabase, context.userId);
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
     const { id, variants, category, total_stock, sold_count, created_at, updated_at, ...rest } = data;
+    // Deprecated product-specific logistics settings cannot be re-enabled by old clients.
+    Object.assign(rest, {
+      purchase_type: "personal", allow_personal: true, allow_business: false, moq: 1,
+      available_route_codes: [], personal_air_route_code: null, personal_sea_route_code: null,
+      business_air_route_code: null, business_sea_route_code: null,
+      personal_freight_mode: "follow_route", personal_per_unit_freight_cny: 0,
+    });
     // strip joined / computed fields that are not real columns on products
     void category;
     void total_stock;

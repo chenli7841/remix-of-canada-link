@@ -434,41 +434,7 @@ function ProductEdit() {
 
           <div>
             <div className="mb-3 flex flex-wrap items-center gap-2">
-              <div className="inline-flex rounded-full border-2 border-dashed border-brand/40 bg-brand/5 p-0.5 text-[11px] font-semibold uppercase tracking-wider">
-                <label
-                  className={`flex cursor-pointer items-center gap-1 rounded-full px-2.5 py-1 ${form.allow_personal ? "bg-foreground text-background" : "text-ink-soft"}`}
-                >
-                  <input
-                    type="checkbox"
-                    className="hidden"
-                    checked={!!form.allow_personal}
-                    onChange={(e) => setForm({ ...form, allow_personal: e.target.checked })}
-                  />
-                  个人购买
-                </label>
-                <label
-                  className={`flex cursor-pointer items-center gap-1 rounded-full px-2.5 py-1 ${form.allow_business ? "bg-foreground text-background" : "text-ink-soft"}`}
-                >
-                  <input
-                    type="checkbox"
-                    className="hidden"
-                    checked={!!form.allow_business}
-                    onChange={(e) => setForm({ ...form, allow_business: e.target.checked })}
-                  />
-                  企业批发
-                </label>
-              </div>
-              {form.allow_business && (
-                <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-amber-700">
-                  MOQ
-                  <input
-                    type="number"
-                    value={String(form.moq ?? 1)}
-                    onChange={(e) => setForm({ ...form, moq: Number(e.target.value) || 1 })}
-                    className="w-10 border-b border-dashed border-amber-500 bg-transparent text-center outline-none"
-                  />
-                </span>
-              )}
+              <span className="text-xs text-ink-soft">统一商品／规格售价</span>
               <span className="rounded-md border border-border bg-muted px-2 py-0.5 text-[11px] text-ink-soft">
                 库存 {isNew ? "新建后到「库存流水」入库" : (totalStock ?? "—")}
               </span>
@@ -556,36 +522,6 @@ function ProductEdit() {
                   % 收取关税（MFN+GST+反倾销）— 在下方「商品规格」区块通过 HS Code 设置
                 </div>
               )}
-            </div>
-
-            <div className="mt-6">
-              <div className="mb-2 text-[11px] uppercase tracking-wider text-ink-soft">
-                运输方式（勾选后才会显示在这里）
-              </div>
-              <div className="grid grid-cols-2 gap-3">
-                {routes.length === 0 && <div className="col-span-2 text-xs text-ink-soft">暂无启用中的线路</div>}
-                {routes.map((r) => {
-                  const Icon =
-                    r.shipping_method === "sea"
-                      ? Ship
-                      : r.shipping_method === "express" || r.shipping_method === "truck"
-                        ? Truck
-                        : r.shipping_method === "warehouse"
-                          ? Warehouse
-                          : Plane;
-                  const on = (form.available_route_codes ?? []).includes(r.code);
-                  return (
-                    <label
-                      key={r.code}
-                      className={`flex cursor-pointer items-center gap-2 rounded-xl border-2 border-dashed p-3 text-xs ${on ? "border-brand bg-brand/5" : "border-border bg-muted opacity-60"}`}
-                    >
-                      <input type="checkbox" checked={on} onChange={() => toggleRoute(r.code)} className="shrink-0" />
-                      <Icon className="h-3.5 w-3.5 shrink-0 text-ink-soft" />
-                      <span className="truncate">{r.name_zh}</span>
-                    </label>
-                  );
-                })}
-              </div>
             </div>
 
             <div className="mt-6 rounded-2xl border border-border bg-surface p-5">
@@ -687,7 +623,7 @@ function ProductEdit() {
                         <div className="mt-2 space-y-2 border-t border-brand/20 pt-2">
                           <div>
                             <div className="mb-1 text-[10px] uppercase tracking-wider text-ink-soft">
-                              个人采购 · 单件重量/尺寸（不填则用商品默认值）
+                              单件参考重量/尺寸（实际收费以入库量尺为准）
                             </div>
                             <div className="grid grid-cols-4 gap-1.5">
                               <VariantNum
@@ -714,7 +650,7 @@ function ProductEdit() {
                           </div>
                           <div>
                             <div className="mb-1 text-[10px] uppercase tracking-wider text-ink-soft">
-                              商业采购 · 包装件数/重量/尺寸/体积（不填则用商品默认值）
+                              包装参考信息（不在下单时生成箱号）
                             </div>
                             <div className="grid grid-cols-3 gap-1.5 sm:grid-cols-6">
                               <VariantNum
@@ -780,122 +716,7 @@ function ProductEdit() {
           </div>
         </div>
 
-        {/* ===== 运费与包装规格 —— 合并运费公式 / 个人包装规格 / 线路匹配 ===== */}
-        <Card title="运费与包装规格" hint="对应前台「运费试算」">
-          {form.allow_personal && (
-            <div>
-              <div className="mb-2 text-[11px] uppercase tracking-wider text-ink-soft">个人采购运费公式</div>
-              <div className="grid gap-3 sm:grid-cols-2">
-                <div>
-                  <Label>计费方式</Label>
-                  <select
-                    value={form.personal_freight_mode}
-                    onChange={(e) => setForm({ ...form, personal_freight_mode: e.target.value })}
-                    className={editableSmCls + " w-full"}
-                  >
-                    <option value="follow_route">沿用线路（单件计费重 × 线路单价）</option>
-                    <option value="per_unit">按数量（预设单件运费）</option>
-                  </select>
-                </div>
-                {form.personal_freight_mode === "per_unit" && (
-                  <>
-                    <div>
-                      <Label>单件预设运费 · 空运 CNY</Label>
-                      <input
-                        type="number"
-                        value={String(form.personal_per_unit_freight_air_cny ?? 0)}
-                        onChange={(e) =>
-                          setForm({
-                            ...form,
-                            personal_per_unit_freight_air_cny: Number(e.target.value) || 0,
-                          })
-                        }
-                        className={editableSmCls + " w-full"}
-                      />
-                    </div>
-                    <div>
-                      <Label>单件预设运费 · 海运 CNY</Label>
-                      <input
-                        type="number"
-                        value={String(form.personal_per_unit_freight_sea_cny ?? 0)}
-                        onChange={(e) =>
-                          setForm({
-                            ...form,
-                            personal_per_unit_freight_sea_cny: Number(e.target.value) || 0,
-                          })
-                        }
-                        className={editableSmCls + " w-full"}
-                      />
-                    </div>
-                  </>
-                )}
-              </div>
-              <p className="mt-2 text-[11px] text-ink-soft">
-                「沿用线路」模式所需的单件重量/尺寸、以及按箱计费所需的「内件数/包装重量/尺寸」，统一在下方「商品规格」区块设置——个人和商业两种采购模式的默认值都在那一张卡片里，不用来回找。
-              </p>
-            </div>
-          )}
-
-          <div className={form.allow_personal ? "mt-5 border-t border-border pt-5" : ""}>
-            <div className="mb-2 text-[11px] uppercase tracking-wider text-ink-soft">
-              线路匹配（采购模式 × 运输方式 各选一条，用于实际计价）
-            </div>
-            {routes.length === 0 ? (
-              <div className="text-xs text-ink-soft">暂无启用中的线路</div>
-            ) : (
-              <div className="grid gap-3 sm:grid-cols-2">
-                {(
-                  [
-                    ["personal", "air", "personal_air_route_code", "个人采购 · 空运"],
-                    ["personal", "sea", "personal_sea_route_code", "个人采购 · 海运"],
-                    ["business", "air", "business_air_route_code", "商业采购 · 空运"],
-                    ["business", "sea", "business_sea_route_code", "商业采购 · 海运"],
-                  ] as const
-                ).map(([mode, method, field, label]) => {
-                  const enabled = mode === "personal" ? form.allow_personal : form.allow_business;
-                  const candidates = routes.filter(
-                    (r) =>
-                      r.shipping_method === method && (r.cargo_type ?? "general") === (form.cargo_type ?? "general"),
-                  );
-                  return (
-                    <div key={field}>
-                      <Label>
-                        {label}
-                        {enabled ? "" : "（未启用该采购模式）"}
-                      </Label>
-                      <select
-                        value={form[field] ?? ""}
-                        disabled={!enabled}
-                        onChange={(e) => setForm({ ...form, [field]: e.target.value || null })}
-                        className={editableSmCls + " w-full disabled:opacity-40"}
-                      >
-                        <option value="">— 未选择 —</option>
-                        {candidates.map((r) => (
-                          <option key={r.code} value={r.code}>
-                            {r.code} · {r.name_zh}
-                            {r.destination_code ? ` → ${r.destination_code}` : ""}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-
-          <div className="mt-5 border-t border-border pt-5">
-            <Label>货物类型（影响上方线路匹配结果）</Label>
-            <select
-              value={form.cargo_type ?? "general"}
-              onChange={(e) => setForm({ ...form, cargo_type: e.target.value })}
-              className={editableSmCls + " w-full sm:w-64"}
-            >
-              <option value="general">普货</option>
-              <option value="sensitive">敏感货</option>
-            </select>
-          </div>
-        </Card>
+        <Card title="物流收费"><p className="text-sm text-ink-soft">下单仅收商品款。入库时选择普通运输线路，量尺称重后按运单计费，客户另行支付运费和关税。</p></Card>
 
         {/* ===== 货源地 ===== */}
         <Card title="货源地" hint="对应前台「货源信息」卡片">

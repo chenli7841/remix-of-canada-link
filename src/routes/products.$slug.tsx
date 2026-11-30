@@ -34,16 +34,10 @@ const productQO = (slug: string) =>
     queryKey: ["public", "product", slug],
     queryFn: () => getPublicProduct({ data: { slug } }),
   });
-const routesQO = queryOptions({
-  queryKey: ["public", "routes"],
-  queryFn: () => listPublicRoutes(),
-});
-
 export const Route = createFileRoute("/products/$slug")({
   loader: ({ params, context }) =>
     Promise.all([
       context.queryClient.ensureQueryData(productQO(params.slug)),
-      context.queryClient.ensureQueryData(routesQO),
     ]),
   head: ({ params, loaderData }) => {
     const p = Array.isArray(loaderData) ? (loaderData[0] as any)?.product : (loaderData as any)?.product;
@@ -131,9 +125,7 @@ function ProductDetail() {
     });
   }, [rawVariants]);
 
-  const allowPersonal = dp.allow_personal ?? dp.purchase_type === "personal";
-  const allowBusiness = dp.allow_business ?? dp.purchase_type === "business";
-  const [mode, setMode] = useState<"personal" | "business">(allowPersonal ? "personal" : "business");
+  const mode: string = "personal";
 
   const { lang, formatPrice, t, currency, cnyToCad } = useApp();
 
@@ -156,8 +148,8 @@ function ProductDetail() {
     .map((p: any) => (lang === "en" ? p.text_en || p.text : p.text));
 
   const { add } = useCart();
-  const minQty = mode === "business" ? (dp.moq ?? 1) : 1;
-  const stepQty = mode === "business" ? Math.max(dp.pack_qty ?? 1, 1) : 1;
+  const minQty = 1;
+  const stepQty = 1;
   const [qty, setQty] = useState(minQty);
   useEffect(() => {
     if (qty < minQty) setQty(minQty);
@@ -255,44 +247,6 @@ function ProductDetail() {
     add(product, qty, cartVariant);
     toast.success(lang === "zh" ? `已加入购物车 ×${qty}` : `Added ×${qty} to cart`);
   };
-
-  // Real-time freight quote
-  const { data: routesData } = useSuspenseQuery(routesQO);
-  const allowedRoutes = useMemo(() => {
-    const all = routesData?.items ?? [];
-    const d = dp as any;
-    const modeCodes = (
-      d.purchase_type === "business"
-        ? [d.business_sea_route_code, d.business_air_route_code]
-        : [d.personal_sea_route_code, d.personal_air_route_code]
-    ).filter(Boolean) as string[];
-    const allow = modeCodes.length > 0 ? modeCodes : ((d.available_route_codes as string[] | null) ?? null);
-    if (!allow || allow.length === 0) return all;
-    return all.filter((r: any) => allow.includes(r.code));
-  }, [routesData, dp]);
-  const [quoteRoute, setQuoteRoute] = useState<string>("");
-  useEffect(() => {
-    if (!quoteRoute && allowedRoutes[0]) setQuoteRoute(allowedRoutes[0].code);
-  }, [allowedRoutes.length]);
-  const [quote, setQuote] = useState<any>(null);
-  const [quoting, setQuoting] = useState(false);
-  useEffect(() => {
-    if (!quoteRoute) {
-      setQuote(null);
-      return;
-    }
-    setQuoting(true);
-    sb.rpc("quote_shop_order", {
-      _payload: {
-        route_code: quoteRoute,
-        mode,
-        items: [{ slug: dp.slug, quantity: qty, mode, variant_id: selVariant?.id }],
-      },
-    })
-      .then(({ data }: any) => setQuote(data?.ok ? data : null))
-      .finally(() => setQuoting(false));
-  }, [quoteRoute, qty, mode, dp.slug, selVariant?.id]);
-  const selRoute = allowedRoutes.find((r: any) => r.code === quoteRoute);
 
   return (
     <div className="mx-auto max-w-7xl px-4 py-10 sm:px-6 lg:py-14">
@@ -415,71 +369,10 @@ function ProductDetail() {
               {displayWeightKg != null && ` · ${t("product.weight")} ${displayWeightKg}kg`}
               {displayDims && ` · ${displayDims}`}
             </div>
-            {totalCustomsRate > 0 && (
-              <div className="mt-2 text-xs text-amber-700 dark:text-amber-300">
-                {lang === "zh"
-                  ? `按 ${(totalCustomsRate * 100).toFixed(1)}% 收取关税（MFN+GST+反倾销）`
-                  : `${(totalCustomsRate * 100).toFixed(1)}% customs duty (MFN+GST+anti-dumping)`}
-              </div>
-            )}
-            {mode === "business" && qty < (dp.moq ?? 1) && (
-              <div className="mt-1 text-xs text-rose-500">
-                {lang === "zh" ? `商业采购最少 ${dp.moq} 件` : `Min ${dp.moq} for business`}
-              </div>
-            )}
           </div>
-
-          {/* Purchase mode — switches which variant/pack data feeds price, weight, dims & freight quote above/below */}
-          {allowPersonal && allowBusiness ? (
-            <div className="mt-4 inline-flex rounded-full border border-border bg-surface p-0.5 text-[11px] font-semibold uppercase tracking-wider">
-              <button
-                onClick={() => setMode("personal")}
-                className={`rounded-full px-3 py-1 transition ${mode === "personal" ? "bg-foreground text-background" : "text-ink-soft"}`}
-              >
-                {t("ptype.personal")}
-              </button>
-              <button
-                onClick={() => setMode("business")}
-                className={`rounded-full px-3 py-1 transition ${mode === "business" ? "bg-foreground text-background" : "text-ink-soft"}`}
-              >
-                {t("ptype.business")}
-              </button>
-            </div>
-          ) : (
-            <span
-              className={`mt-4 inline-flex items-center rounded-full px-2.5 py-0.5 text-[11px] font-semibold uppercase tracking-wider ${
-                mode === "business" ? "bg-foreground text-background" : "bg-accent text-ink-soft"
-              }`}
-            >
-              {mode === "business" ? t("ptype.business") : t("ptype.personal")}
-            </span>
-          )}
-
-          <div className="mt-6 grid grid-cols-2 gap-3">
-            {allowedRoutes.length === 0 ? (
-              <div className="col-span-2 rounded-xl border border-dashed border-border bg-surface p-4 text-xs text-ink-soft">
-                {lang === "zh" ? "该商品暂未配置运输线路" : "No shipping route configured for this product"}
-              </div>
-            ) : (
-              allowedRoutes.map((r: any) => {
-                const Icon =
-                  r.shipping_method === "sea"
-                    ? Ship
-                    : r.shipping_method === "express" || r.shipping_method === "truck"
-                      ? Truck
-                      : Plane;
-                const eta = [r.transit_days_min, r.transit_days_max].filter((n) => n != null).join("-");
-                return (
-                  <div key={r.code} className="rounded-xl border border-border bg-surface p-4">
-                    <div className="flex items-center gap-2 text-xs text-ink-soft">
-                      <Icon className="h-3.5 w-3.5" /> {lang === "zh" ? r.name_zh : (r.name_en ?? r.name_zh)}
-                    </div>
-                    <div className="mt-1 font-semibold">{eta ? `${eta} ${lang === "zh" ? "天" : "days"}` : "—"}</div>
-                  </div>
-                );
-              })
-            )}
-          </div>
+          <p className="mt-4 rounded-xl border border-border p-4 text-sm text-ink-soft">
+            {lang === "zh" ? "售价仅为商品价格。运费、关税待定；入库选线路并量尺后，另行支付物流费用。" : "The price covers goods only. Freight and duty are pending and paid separately after warehouse intake and measurement."}
+          </p>
 
           {/* SKU selection — sorted cheapest-first, compact 2-col grid, capped height + internal scroll */}
           {variants.length > 0 && (
@@ -569,80 +462,6 @@ function ProductDetail() {
                   : t("product.add")}
             </button>
           </div>
-
-          {/* Live freight quote */}
-          {allowedRoutes.length > 0 && (
-            <div className="mt-6 rounded-2xl border border-border bg-surface p-5">
-              <div className="mb-3 flex items-center gap-2 text-sm font-display font-bold">
-                <Calculator className="h-4 w-4 text-brand" />
-                {lang === "zh" ? "运费试算" : "Freight calculator"}
-              </div>
-              <div className="mb-3 grid gap-2 sm:grid-cols-2">
-                {allowedRoutes.slice(0, 4).map((r: any) => {
-                  const Icon = r.shipping_method === "sea" ? Ship : r.shipping_method === "express" ? Truck : Plane;
-                  const eta = [r.transit_days_min, r.transit_days_max].filter(Boolean).join("-");
-                  return (
-                    <button
-                      key={r.code}
-                      onClick={() => setQuoteRoute(r.code)}
-                      className={`flex items-center gap-2 rounded-xl border p-2.5 text-left transition ${quoteRoute === r.code ? "border-brand bg-brand/5" : "border-border hover:border-brand/40"}`}
-                    >
-                      <span
-                        className={`grid h-7 w-7 place-items-center rounded-lg ${quoteRoute === r.code ? "bg-brand text-brand-foreground" : "bg-accent text-ink-soft"}`}
-                      >
-                        <Icon className="h-3.5 w-3.5" />
-                      </span>
-                      <div className="min-w-0 flex-1">
-                        <div className="truncate text-xs font-semibold">
-                          {lang === "zh" ? r.name_zh : (r.name_en ?? r.name_zh)}
-                        </div>
-                        <div className="truncate text-[10px] text-ink-soft font-mono">
-                          {r.code}
-                          {eta && ` · ${eta}${lang === "zh" ? "天" : "d"}`}
-                        </div>
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
-              {quoting ? (
-                <div className="py-2 text-center text-xs text-ink-soft">
-                  {lang === "zh" ? "计算中…" : "Calculating…"}
-                </div>
-              ) : quote?.lines?.[0] ? (
-                <dl className="grid grid-cols-2 gap-y-1.5 text-xs sm:grid-cols-4">
-                  <QRow
-                    k={lang === "zh" ? "计费重" : "Chargeable"}
-                    v={`${Number(quote.lines[0].chargeable_kg).toFixed(2)} kg`}
-                  />
-                  <QRow k={lang === "zh" ? "运费" : "Freight"} v={formatPrice(quote.freight_cny)} />
-                  <QRow k={lang === "zh" ? "关税" : "Duty"} v={formatPrice(quote.customs_cny)} />
-                  <QRow k={lang === "zh" ? "保险" : "Insurance"} v={formatPrice(quote.insurance_cny)} />
-                  <div className="col-span-2 sm:col-span-4 mt-2 flex items-center justify-between border-t border-border pt-2">
-                    <span className="text-ink-soft">
-                      {lang === "zh"
-                        ? `合计 (×${qty}${selRoute ? ` · ${selRoute.code}` : ""})`
-                        : `Total (×${qty}${selRoute ? ` · ${selRoute.code}` : ""})`}
-                    </span>
-                    <span className="font-display text-base font-bold text-brand-gradient">
-                      {formatPrice(quote.total_cny)}
-                    </span>
-                  </div>
-                  {!quote.has_freight_rule && (
-                    <p className="col-span-full mt-1 text-[10px] text-amber-500">
-                      {lang === "zh"
-                        ? "该线路未配置运费规则，运费按 0 计算"
-                        : "No freight rule for this route; freight = 0"}
-                    </p>
-                  )}
-                </dl>
-              ) : (
-                <div className="py-2 text-center text-xs text-ink-soft">
-                  {lang === "zh" ? "选择线路查看运费" : "Select a route to see freight"}
-                </div>
-              )}
-            </div>
-          )}
 
           {trustPoints.length > 0 && (
             <ul className="mt-6 space-y-2 text-sm text-ink-soft">

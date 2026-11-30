@@ -136,6 +136,8 @@ function OrderDetailPage() {
     return a + (l && wd && h ? (l * wd * h) / 1_000_000 : 0);
   }, 0);
   const savedFees = (order as any).freight_snapshot;
+  const goodsOnly = Number((order as any).shop_billing_version) === 2;
+  const logisticsPending = goodsOnly && !savedFees;
   const totalVolume = savedFees?.billing_volume_m3 != null ? Number(savedFees.billing_volume_m3) : measuredVolume;
   const shipFee = Number(order.shipping_cny ?? 0);
   const shipCad = Number(savedFees?.freight_cad ?? cnyToCad(shipFee));
@@ -414,6 +416,7 @@ function OrderDetailPage() {
         {/* Side: cost breakdown + address */}
         <aside className="space-y-6">
           <Card title={tr("费用明细", "Cost breakdown")} icon={<Receipt className="h-4 w-4" />}>
+            {goodsOnly && <p className="mb-3 text-sm text-success">{tr("商品款已付", "Goods paid")}: CA${cnyToCad(Number((order as any).goods_paid_cny ?? 0)).toFixed(2)} · {tr("物流费用另付", "Logistics paid separately")}</p>}
             <ConsolidatedFreightNotice id={orderId} kind="order" />
             <dl className="space-y-2 text-sm">
               <Row label={tr("商品小计", "Subtotal")} value={`CA$${cnyToCad(Number(order.subtotal_cny)).toFixed(2)}`} />
@@ -424,7 +427,7 @@ function OrderDetailPage() {
                     {tr("国际运费", "Shipping")}
                   </span>
                 }
-                value={`CA$${shipCad.toFixed(2)}`}
+                value={logisticsPending ? tr("待定", "Pending") : `CA$${shipCad.toFixed(2)}`}
               />
               <Row
                 label={
@@ -433,7 +436,7 @@ function OrderDetailPage() {
                     {tr("保险", "Insurance")}
                   </span>
                 }
-                value={`CA$${insuranceCad.toFixed(2)}`}
+                value={logisticsPending ? tr("待定", "Pending") : `CA$${insuranceCad.toFixed(2)}`}
               />
               <Row
                 label={
@@ -442,19 +445,19 @@ function OrderDetailPage() {
                     {tr("关税", "Customs/Duty")}
                   </span>
                 }
-                value={`CA$${dutyCad.toFixed(2)}`}
+                value={logisticsPending ? tr("待定", "Pending") : `CA$${dutyCad.toFixed(2)}`}
               />
               <div className="my-2 border-t border-border" />
               <Row
-                label={<span className="text-base font-semibold">{tr("合计", "Total")}</span>}
+                label={<span className="text-base font-semibold">{goodsOnly ? tr("物流费用", "Logistics charges") : tr("合计", "Total")}</span>}
                 value={
                   <span className="font-display text-lg font-bold text-brand-gradient">
-                    CA${cnyToCad(Number(order.total_cny)).toFixed(2)}
+                    {logisticsPending ? tr("待定", "Pending") : `CA$${(goodsOnly ? shipCad + insuranceCad + dutyCad + clearanceCad : cnyToCad(Number(order.total_cny))).toFixed(2)}`}
                   </span>
                 }
               />
               <div className="pt-1 text-right text-[11px] text-ink-soft">
-                {tr("付款状态", "Payment")}:{" "}
+                {goodsOnly ? tr("物流付款状态", "Logistics payment") : tr("付款状态", "Payment")}:{" "}
                 {(() => {
                   const ps = (order as any).payment_status;
                   if (ps === "paid") return <span className="text-success font-semibold">{tr("已付款", "Paid")}</span>;

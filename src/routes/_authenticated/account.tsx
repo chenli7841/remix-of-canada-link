@@ -2651,6 +2651,8 @@ interface MyLineItem {
   qty: number;
 }
 interface MyOrderItem {
+  logistics_pending?: boolean;
+  goods_paid?: boolean;
   kind: "order" | "forwarding";
   id: string;
   no: string;
@@ -2711,7 +2713,7 @@ function MyOrdersTab({ initialFilter = "all" }: { initialFilter?: OrderFilter } 
       sb
         .from("orders")
         .select(
-          "id,order_no,status,total_cny,payment_status,created_at,shipping_method,tracking_no,domestic_tracking_no",
+          "id,order_no,status,total_cny,payment_status,created_at,shipping_method,tracking_no,domestic_tracking_no,shop_billing_version,goods_paid_cny,freight_snapshot",
         )
         .order("created_at", { ascending: false }),
       sb
@@ -2772,6 +2774,9 @@ function MyOrdersTab({ initialFilter = "all" }: { initialFilter?: OrderFilter } 
           status: r.status,
           created_at: r.created_at,
           fee_cny: Number(r.total_cny ?? 0),
+          total_cad: r.shop_billing_version === 2 ? Number(r.freight_snapshot?.total_cad ?? 0) : null,
+          logistics_pending: r.shop_billing_version === 2 && !r.freight_snapshot,
+          goods_paid: r.shop_billing_version === 2 && r.goods_paid_cny != null,
           payment_status: r.payment_status ?? "unpaid",
           tracking_no: r.tracking_no,
           shipping_method: r.shipping_method,
@@ -3024,7 +3029,8 @@ function MyOrdersTab({ initialFilter = "all" }: { initialFilter?: OrderFilter } 
               <span
                 className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold ${o.payment_status === "paid" ? "bg-success/10 text-success" : "bg-warning/10 text-warning"}`}
               >
-                {o.payment_status === "paid" ? tr("已付款", "Paid") : tr("待付款", "Unpaid")}
+                {o.goods_paid && <>{tr("商品款已付 · ", "Goods paid · ")}</>}
+                {o.logistics_pending ? tr("物流费用待定", "Logistics pending") : o.payment_status === "paid" ? tr("已付款", "Paid") : tr("待付款", "Unpaid")}
               </span>
               {o.kind === "forwarding" && o.warehouse && (
                 <span className="rounded-full bg-accent px-2.5 py-0.5 text-[11px] text-ink-soft">
@@ -3037,7 +3043,7 @@ function MyOrdersTab({ initialFilter = "all" }: { initialFilter?: OrderFilter } 
               </span>
               {(() => {
                 const amountCad =
-                  o.kind === "forwarding" && o.total_cad != null ? Number(o.total_cad) : cnyToCad(o.fee_cny);
+                  o.total_cad != null ? Number(o.total_cad) : cnyToCad(o.fee_cny);
                 return amountCad > 0 ? (
                   <div className="ml-auto text-right">
                     <div className="font-display text-base font-bold text-brand-gradient">

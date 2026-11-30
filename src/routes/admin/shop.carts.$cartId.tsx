@@ -214,9 +214,9 @@ function CartDetail() {
           <div className="rounded-2xl border border-white/5 bg-white/[0.02] p-4 text-sm">
             <Row label="商品小计（基础）" value={fmtCNY(cart.subtotal_cny)} />
             <Row label="商品小计（成交）" value={fmtCNY(cart.effective_subtotal_cny)} />
-            <Row label="运费" value={fmtCNY(cart.freight_cny)} />
-            <Row label="关税" value={fmtCNY(cart.customs_cny)} />
-            <Row label="保险" value={fmtCNY(cart.insurance_cny)} />
+            <Row label="运费" value={cart.status === 'active' ? '待入库量尺后另付' : fmtCNY(cart.freight_cny)} />
+            <Row label="关税" value={cart.status === 'active' ? '待定' : fmtCNY(cart.customs_cny)} />
+            <Row label="保险" value={cart.status === 'active' ? '待定' : fmtCNY(cart.insurance_cny)} />
             <Row label="优惠" value={`-${fmtCNY(cart.discount_cny)}`} />
             <div className="my-2 h-px bg-white/10" />
             <Row label="成交合计" value={fmtCNY(cart.effective_total_cny)} strong />
@@ -373,19 +373,12 @@ function MetaEditor({
   busy: boolean;
   onSave: (patch: any) => void;
 }) {
-  const [route, setRoute] = useState(cart.route_code ?? "");
   const [coupon, setCoupon] = useState(cart.coupon_code ?? "");
   const [note, setNote] = useState(cart.note ?? "");
   return (
     <div className="rounded-2xl border border-white/5 bg-white/[0.02] p-4">
-      <div className="mb-2 text-xs font-semibold text-slate-300">线路 / 优惠码 / 备注</div>
+      <div className="mb-2 text-xs font-semibold text-slate-300">优惠码 / 备注（线路在入库时选择）</div>
       <div className="space-y-2 text-xs">
-        <input
-          value={route}
-          onChange={(e) => setRoute(e.target.value)}
-          placeholder="线路代码"
-          className="w-full rounded border border-white/10 bg-white/5 px-2 py-1"
-        />
         <input
           value={coupon}
           onChange={(e) => setCoupon(e.target.value)}
@@ -401,7 +394,7 @@ function MetaEditor({
         />
         <button
           disabled={busy}
-          onClick={() => onSave({ route_code: route, coupon_code: coupon, note })}
+          onClick={() => onSave({ coupon_code: coupon, note })}
           className="inline-flex items-center gap-1 rounded-md bg-brand px-3 py-1.5 text-xs font-semibold text-white hover:bg-brand/90 disabled:opacity-50"
         >
           <Save className="h-3 w-3" /> 保存

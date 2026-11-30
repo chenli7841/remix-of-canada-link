@@ -21,22 +21,6 @@ export const Route = createFileRoute("/cart")({
   component: CartPage,
 });
 
-interface RouteInfo {
-  code: string;
-  name_zh: string;
-  name_en: string | null;
-  shipping_method: string;
-}
-
-// Empty/undefined availableRouteCodes means the product isn't restricted — any active route works.
-function allowedCodes(i: CartLine, allCodes: string[]): string[] {
-  // Prefer the routes configured for THIS line's purchase mode (personal vs business),
-  // so a personal item never offers business-only routes and vice versa.
-  const modeCodes = i.purchaseType === "business" ? i.businessRouteCodes : i.personalRouteCodes;
-  if (modeCodes && modeCodes.length > 0) return modeCodes;
-  return i.availableRouteCodes && i.availableRouteCodes.length > 0 ? i.availableRouteCodes : allCodes;
-}
-
 function CartPage() {
   const c = useCart();
   const {
@@ -56,49 +40,16 @@ function CartPage() {
   const navigate = useNavigate();
   const tr = (zh: string, en: string) => (lang === "zh" ? zh : en);
 
-  const fetchRoutes = useServerFn(listPublicRoutes);
-  const [routes, setRoutes] = useState<RouteInfo[] | null>(null);
-  useEffect(() => {
-    fetchRoutes().then((r: any) => setRoutes(r.items ?? []));
-  }, []);
-
-  const allCodes = useMemo(() => (routes ?? []).map((r) => r.code), [routes]);
-  const routeLabel = (code: string) => {
-    const r = routes?.find((x) => x.code === code);
-    if (!r) return code;
-    return lang === "zh" ? r.name_zh : (r.name_en ?? r.name_zh);
-  };
-
-  // Routes common to every SELECTED item — checkout is only possible when this is non-empty.
-  const commonRoutes = useMemo(() => {
-    if (!routes || selectedItems.length === 0) return null;
-    return (
-      selectedItems.reduce<string[] | null>((acc, i) => {
-        const mine = allowedCodes(i, allCodes);
-        return acc === null ? mine : acc.filter((c) => mine.includes(c));
-      }, null) ?? []
-    );
-  }, [selectedItems, routes, allCodes]);
-  const hasRouteConflict = routes !== null && selectedItems.length > 1 && (commonRoutes?.length ?? 0) === 0;
-
+  const hasRouteConflict = false;
   const allSel = items.length > 0 && selectedItems.length === items.length;
 
-  if (items.length === 0) {
-    return (
-      <div className="mx-auto max-w-3xl px-4 py-20 text-center">
-        <ShoppingBag className="mx-auto h-14 w-14 text-ink-soft" />
-        <h1 className="mt-6 font-display text-3xl font-bold">{tr("购物车是空的", "Your cart is empty")}</h1>
-        <p className="mt-2 text-ink-soft">{tr("快去挑几件好物吧", "Discover something you'll love")}</p>
-        <Link
-          to="/products"
-          className="mt-6 inline-flex items-center gap-2 rounded-full bg-cta-gradient px-6 py-3 text-sm font-semibold text-cta-foreground shadow-elevated"
-        >
-          {tr("去购物", "Browse products")}
-          <ArrowRight className="h-4 w-4" />
-        </Link>
-      </div>
-    );
-  }
+  if (items.length === 0) return (
+    <div className="mx-auto max-w-3xl px-4 py-20 text-center">
+      <ShoppingBag className="mx-auto h-14 w-14 text-ink-soft" />
+      <h1 className="mt-6 text-3xl font-bold">{tr("购物车是空的", "Your cart is empty")}</h1>
+      <Link to="/products" className="mt-6 inline-block text-brand">{tr("去购物", "Browse products")}</Link>
+    </div>
+  );
 
   const goCheckout = () => {
     if (selectedItems.length === 0 || hasRouteConflict) return;
@@ -123,8 +74,8 @@ function CartPage() {
         <div className="space-y-3">
           {items.map((i) => {
             const sel = isSelected(i.slug, i.variantId);
-            const codes = allowedCodes(i, allCodes);
-            const restricted = !!(i.availableRouteCodes && i.availableRouteCodes.length > 0);
+            const codes: string[] = [];
+            const restricted = false;
             const conflicting = sel && hasRouteConflict;
             return (
               <div
@@ -159,27 +110,12 @@ function CartPage() {
                     </button>
                   </div>
                   <div className="mt-1 text-xs text-ink-soft">
-                    {i.weightKg}kg · {i.purchaseType === "business" ? tr("商业", "Business") : tr("个人", "Personal")}
-                  </div>
-                  <div className="mt-1.5 flex flex-wrap items-center gap-1">
-                    <RouteIcon className="h-3 w-3 text-ink-soft" />
-                    {restricted ? (
-                      codes.map((c) => (
-                        <span
-                          key={c}
-                          className="rounded-full bg-accent px-2 py-0.5 text-[10px] font-medium text-ink-soft"
-                        >
-                          {routeLabel(c)}
-                        </span>
-                      ))
-                    ) : (
-                      <span className="text-[10px] text-ink-soft">{tr("不限线路", "Any route")}</span>
-                    )}
+                    {tr("统一商品售价", "Product price")}
                   </div>
                   <div className="mt-auto flex items-end justify-between pt-2">
                     <div className="inline-flex items-center rounded-full border border-border">
                       {(() => {
-                        const step = i.purchaseType === "business" ? Math.max(i.packQty ?? 1, 1) : 1;
+                        const step = 1;
                         return (
                           <>
                             <button
@@ -254,8 +190,8 @@ function CartPage() {
           ) : (
             <p className="text-[11px] text-ink-soft">
               {tr(
-                "运费、关税在结账页根据所选线路自动计算",
-                "Shipping & duty are calculated on checkout based on the route",
+                "本次仅支付商品款，运费和关税待入库量尺后另行支付",
+                "Pay for goods now; freight and duty are paid separately after warehouse measurement",
               )}
             </p>
           )}

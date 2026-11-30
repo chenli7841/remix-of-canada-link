@@ -448,7 +448,7 @@ export const intakeScanSearch = createServerFn({ method: "POST" })
     if (!code) throw new Error("空扫描");
 
     const ordCols =
-      "id, order_no, customer_code, status, payment_status, domestic_tracking_no, box_count, route_code, destination_code, shipping_method, user_id, note, buyer_note";
+      "id, order_no, customer_code, status, payment_status, shop_billing_version, domestic_tracking_no, box_count, route_code, destination_code, shipping_method, user_id, note, buyer_note";
     const foCols =
       "id, request_no, customer_code, status, payment_status, domestic_tracking_no, box_count, route_code, destination_code, shipping_method, warehouse, user_id, items_desc, intake_at, note";
 
@@ -826,6 +826,7 @@ export const intakeScanCommit = createServerFn({ method: "POST" })
       parentId: string;
       boxCount: number;
       weightPerBox?: number;
+      routeCode?: string;
       // true = 已入库过一次（运单已推进到 pending 之后的状态）的二次触碰场景：
       // 删掉现有运单，按新填的箱数重新生成，而不是直接复用现有的。
       overwrite?: boolean;
@@ -844,6 +845,24 @@ export const intakeScanCommit = createServerFn({ method: "POST" })
     const fk = data.parentKind === "order" ? "order_id" : "forwarding_id";
     const { data: parent } = await supabaseAdmin.from(table).select("*").eq("id", data.parentId).maybeSingle();
     if (!parent) throw new Error("Parent not found");
+
+    // New shop orders have no route or waybills at purchase. Keep the root order
+    // number unchanged while staff chooses the normal logistics route at intake.
+    if (data.parentKind === "order" && Number((parent as any).shop_billing_version) === 2) {
+      if (parent.status === "cancelled") throw new Error("已取消的电商订单不能入库");
+      const routeCode = normalizeScanCode(data.routeCode || parent.route_code || "");
+      if (!routeCode) throw new Error("请在入库时选择运输线路");
+      const { data: route, error: routeError } = await supabaseAdmin.from("shipping_routes")
+        .select("id, code, shipping_method, destination_code").eq("code", routeCode).eq("is_active", true).single();
+      if (routeError || !route) throw new Error("运输线路不存在或已停用");
+      if (parent.route_code && parent.route_code !== route.code) throw new Error("已入库订单请使用线路修改功能");
+      if (data.overwrite) throw new Error("电商已入库运单请逐单调整，不支持扫描删除重建");
+      const intake = await (context.supabase as any).rpc("intake_shop_order_v2", {
+        _order_id: data.parentId, _route_code: route.code, _box_count: n, _weight_kg: data.weightPerBox ?? null,
+      });
+      if (intake.error) throw new Error(intake.error.message);
+      Object.assign(parent, { route_id: route.id, route_code: route.code, shipping_method: route.shipping_method, destination_code: route.destination_code, status: "received" });
+    }
 
     const isStorage = parent.shipping_method === "storage";
 
@@ -993,6 +1012,7 @@ export const intakeScanCommit = createServerFn({ method: "POST" })
       [fk]: data.parentId,
       user_id: parent.user_id,
       shipping_method: parent.shipping_method,
+      payment_status: "unpaid",
       status: (isStorage ? "storage" : "received") as any,
       weight_kg: data.weightPerBox ?? null,
       items_summary: itemsSummary,
@@ -1077,7 +1097,7 @@ export const intakeScanCommit = createServerFn({ method: "POST" })
 
     // mark parent status + intake_at
     const newParentStatus =
-      (parent as any).status === "pending" || (parent as any).status === "draft" ? "received" : (parent as any).status;
+      ["pending", "draft", "procurement"].includes((parent as any).status) ? "received" : (parent as any).status;
     if (data.parentKind === "forwarding") {
       await supabaseAdmin
         .from("forwarding_orders")

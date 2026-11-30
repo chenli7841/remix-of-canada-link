@@ -26,13 +26,13 @@ export function adaptProduct(p: PublicProduct): Product {
     weightKg: Number(p.weight_kg ?? 0.5),
     category: catSlug,
     image: img,
-    purchaseType: p.purchase_type === "business" ? "business" : "personal",
-    moq: p.moq ?? 1,
+    purchaseType: "personal",
+    moq: 1,
     packQty: p.pack_qty ?? 1,
     packWeightKg: p.pack_weight_kg ?? undefined,
-    availableRouteCodes: Array.isArray(p.available_route_codes) ? p.available_route_codes : [],
-    personalRouteCodes: [p.personal_sea_route_code, p.personal_air_route_code].filter(Boolean) as string[],
-    businessRouteCodes: [p.business_sea_route_code, p.business_air_route_code].filter(Boolean) as string[],
+    availableRouteCodes: [],
+    personalRouteCodes: [],
+    businessRouteCodes: [],
   } as Product;
 }
 

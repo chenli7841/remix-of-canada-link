@@ -9,6 +9,7 @@ import { useState, useRef, useEffect } from "react";
 import { intakeScanSearch, intakeScanCommit, markDetained, intakeScanReceiveWaybill, intakeScanReceiveOrder } from "@/lib/scan.functions";
 import { Page } from "@/lib/admin-shared";
 import { InventoryIntakePanel } from "@/components/admin/InventoryIntakePanel";
+import { listPublicRoutes } from "@/lib/shop-public.functions";
 import { ScanLine, Search, Package, AlertTriangle, Loader2, Check, StickyNote } from "lucide-react";
 
 export const Route = createFileRoute("/admin/intake-scan")({ component: IntakeScanPage });
@@ -39,6 +40,10 @@ function IntakeScanPage() {
   const [picked, setPicked] = useState<Candidate | null>(null);
   const [boxCount, setBoxCount] = useState(1);
   const [weight, setWeight] = useState<string>("");
+  const [routeCode, setRouteCode] = useState("");
+  const [routes, setRoutes] = useState<any[]>([]);
+  const loadRoutes = useServerFn(listPublicRoutes);
+  useEffect(() => { loadRoutes().then(r => setRoutes(r.items ?? [])); }, []);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [log, setLog] = useState<{ time: string; code: string; action: string }[]>([]);
   const [waybillNote, setWaybillNote] = useState<string | null>(null);
@@ -62,6 +67,10 @@ function IntakeScanPage() {
     setBusy(true);
     try { if(!await checkReminder(cand.kind,cand.id,cand.display_no))return; }
     catch(e:any){setMsg({ok:false,text:e.message});return;} finally {setBusy(false);}
+    if (cand.kind === "order" && cand.shop_billing_version === 2) {
+      if (cand.route_code) { await autoReceiveOrder(cand, c); return; }
+      setPicked(cand); setRouteCode(""); setBoxCount(1); return;
+    }
     const kind = classifyCandidate(cand);
     if (kind === "manual") {
       setPicked(cand);
@@ -112,7 +121,7 @@ function IntakeScanPage() {
         }
       } else if (r.match === "exact" && r.candidates.length === 1) {
         const cand = r.candidates[0];
-        if (cand.kind === "order" && cand.via === "order_no") {
+        if (cand.kind === "order" && cand.via === "order_no" && cand.shop_billing_version !== 2) {
           await autoReceiveOrder(cand, c);
         } else {
           await handleCandidate(cand, c);
@@ -153,9 +162,9 @@ function IntakeScanPage() {
     setBusy(true); setMsg(null);
     try {
       if(!await checkReminder(picked.kind,picked.id,picked.display_no))return;
-      const r = await commit({ data: { parentKind: picked.kind, parentId: picked.id, boxCount, weightPerBox: weight ? Number(weight) : undefined, overwrite } });
+      const r = await commit({ data: { parentKind: picked.kind, parentId: picked.id, boxCount, routeCode: routeCode || undefined, weightPerBox: weight ? Number(weight) : undefined, overwrite } });
       setMsg({ ok: true, text: `✓ 已${overwrite ? "覆盖重建为" : "生成"} ${r.waybills.length} 个运单 (${r.parentNo})，面单请在量尺称重保存时打印` });
-      setLog(l => [{ time: new Date().toLocaleTimeString("zh-CN", { hour12: false }), code: code.trim(), action: `${overwrite ? "覆盖重建" : "入库"} ${picked.display_no} → ${r.waybills.length}单` }, ...l].slice(0, 30));
+      setLog(l => [{ time: new Date().toLocaleTimeString("zh-CN", { hour12: false }), code: normalizeScanCode(code), action: `${overwrite ? "覆盖重建" : "入库"} ${picked.display_no} → ${r.waybills.length}单` }, ...l].slice(0, 30));
       reset();
     } catch (err: any) { setMsg({ ok: false, text: err.message }); } finally { setBusy(false); }
   };
@@ -268,6 +277,15 @@ function IntakeScanPage() {
               const pickedNote = picked.buyer_note || picked.note || null;
               return (
                 <div className="mt-4 rounded-lg border border-emerald-500/30 bg-emerald-500/5 p-3">
+                  {picked.shop_billing_version === 2 && !picked.route_code && (
+                    <label className="mb-3 block text-xs">入库运输线路
+                      <select value={routeCode} onChange={e => setRouteCode(e.target.value)} className="ml-2 rounded border bg-background p-2">
+                        <option value="">请选择线路</option>
+                        {routes.map(r => <option key={r.id} value={r.code}>{r.code} · {r.name_zh}</option>)}
+                      </select>
+                      <p className="mt-1 text-slate-400">保留原电商订单号；按实际箱数生成运单，量尺后另算物流费用。</p>
+                    </label>
+                  )}
                   <div className="mb-2 flex items-center gap-2 text-xs font-semibold text-emerald-300">
                     <span>已选: {picked.display_no}</span>
                     {picked.existing_waybill_count > 0 && (

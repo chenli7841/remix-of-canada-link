@@ -323,8 +323,9 @@ export async function computeOrderWaybillDutyBreakdown(admin: any, wb: any): Pro
   };
   if (!wb?.order_id) return empty;
 
-  const { data: ord } = await admin.from("orders").select("id, route_id").eq("id", wb.order_id).maybeSingle();
+  const { data: ord } = await admin.from("orders").select("id, route_id, shop_billing_version").eq("id", wb.order_id).maybeSingle();
   const route_id = ord?.route_id ?? null;
+  const deferredShop = Number(ord?.shop_billing_version) === 2;
 
   let items: any[] = [];
   {
@@ -337,12 +338,23 @@ export async function computeOrderWaybillDutyBreakdown(admin: any, wb: any): Pro
   if (items.length === 0) {
     const {count,error}=await admin.from("waybills").select("id",{count:"exact",head:true}).eq("order_id",wb.order_id);
     if(error)throw new Error(error.message);
-    if((count??0)>1)throw new Error(`订单有多个运单，但 ${wb.waybill_no||wb.id} 未关联物品，不能把整单商品重复计税`);
+    if((count??0)>1 && !deferredShop)throw new Error(`订单有多个运单，但 ${wb.waybill_no||wb.id} 未关联物品，不能把整单商品重复计税`);
     const { data } = await admin
       .from("order_items")
       .select("id, name_zh, name_en, subtotal_cny, quantity, product_id, hs_code")
       .eq("order_id", wb.order_id);
     items = data ?? [];
+    if (deferredShop) {
+      const allocation = new Map<string, any>((Array.isArray(wb.items_summary) ? wb.items_summary : []).map((a: any) => [a.order_item_id, a]));
+      if (!allocation.size) throw new Error("该电商运单尚未分配物品，请先核对入库明细");
+      items = items.filter(it => allocation.has(it.id)).map(it => {
+        const part = allocation.get(it.id);
+        const quantity = Number(part.quantity);
+        const subtotal = Number(part.subtotal_cny);
+        if (!Number.isFinite(quantity) || quantity <= 0 || !Number.isFinite(subtotal) || subtotal < 0) throw new Error("电商运单物品分配数据无效");
+        return { ...it, quantity, subtotal_cny: subtotal };
+      });
+    }
   }
 
   const productIds = Array.from(new Set(items.map((it) => it.product_id).filter(Boolean)));
@@ -391,9 +403,9 @@ export async function computeOrderWaybillDutyBreakdown(admin: any, wb: any): Pro
     const code=it.hs_code||prod?.hs_code||null;
     const hs=code?hsMap.get(code):null;
     if(code&&!hs)throw new Error(`HS编码 ${code} 不在编码库中`);
-    const mfn = Number(hs?.mfn_rate ?? prod?.customs_mfn_rate ?? 0);
-    const gst = Number(hs?.gst_rate ?? prod?.customs_gst_rate ?? 0);
-    const ad = Number(hs?.anti_dumping_rate ?? prod?.customs_antidumping_rate ?? 0);
+    const mfn = Number(hs?.mfn_rate ?? (deferredShop ? 0 : prod?.customs_mfn_rate) ?? 0);
+    const gst = Number(hs?.gst_rate ?? (deferredShop ? 0 : prod?.customs_gst_rate) ?? 0);
+    const ad = Number(hs?.anti_dumping_rate ?? (deferredShop ? 0 : prod?.customs_antidumping_rate) ?? 0);
     if(![mfn,gst,ad].every(v=>Number.isFinite(v)&&v>=0))throw new Error(`商品 ${it.name_zh} 的HS税率无效`);
     rows.push({
       forwarding_item_id: null,
@@ -434,7 +446,7 @@ export async function computeOrderWaybillDutyBreakdown(admin: any, wb: any): Pro
     duty_cad: +duty_total.toFixed(2),
     customs_enabled,
     threshold_cad,
-    unmatched_names: [],
+    unmatched_names: deferredShop ? [...new Set(rows.filter(row => !row.hs_code).map(row => row.name))] : [],
     route_id,
   };
 }
