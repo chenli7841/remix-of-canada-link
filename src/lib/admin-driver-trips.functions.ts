@@ -23,14 +23,14 @@ export const listAssignableDrivers = createServerFn({method:'GET'}).middleware([
     return result.data as {id:string; full_name:string}[];
   });
 export const assignDeliveryTrip = createServerFn({method:'POST'}).middleware([requireSupabaseAuth])
-  .inputValidator(z.object({id:z.string().uuid(),driverId:z.string().uuid(),originId:z.string().uuid(),keys:z.array(z.string().min(1).max(4000)).min(1).max(1000)}))
+  .inputValidator(z.object({id:z.string().uuid(),driverId:z.string().uuid(),originId:z.string().uuid(),keys:z.array(z.string().min(1).max(4000)).min(1).max(1000),confirmation:z.object({driverId:z.string().uuid(),originId:z.string().uuid(),units:z.array(z.object({id:z.string().uuid(),tripId:z.string().uuid().nullable()})).max(10000)}).optional()}))
   .handler(async ({data,context})=>{
     const admin = await staff(context);
     const previous = await admin.from('driver_trips').select('id,created_by,driver_id,origin_id').eq('id',data.id).maybeSingle();
     if (previous.error) throw new Error('请先执行后台分配司机趟次迁移');
     if (previous.data) {
       if (previous.data.created_by !== context.userId || previous.data.driver_id !== data.driverId || previous.data.origin_id !== data.originId) throw new Error('该生成请求已使用，请重新打开窗口');
-      return {id:data.id};
+      return {id:data.id,requiresConfirmation:false as const};
     }
     const origin = await admin.from('app_settings').select('value').eq('key','driver-origin:'+data.originId).single();
     if (origin.error || !origin.data?.value?.active || !origin.data.value.address?.trim()) throw new Error('请选择已启用且有地址的起始点');
@@ -48,12 +48,12 @@ export const assignDeliveryTrip = createServerFn({method:'POST'}).middleware([re
     const plans = [];
     let departure = origin.data.value.address;
     for(let i=0;i<stops.length;i+=21){const chunk=stops.slice(i,i+21);plans.push({origin:departure,stops:chunk});departure=chunk.at(-1)!.address;}
-    const result = await admin.rpc('admin_assign_delivery_trip',{
+    const result = await admin.rpc('admin_assign_delivery_trip_confirmed',{
       _actor:context.userId,_id:data.id,_driver:data.driverId,_origin:data.originId,_ids:ids,
-      _route:{origin:origin.data.value.address,plans},
+      _route:{origin:origin.data.value.address,plans},_confirmation:data.confirmation ?? null,
     });
     if(result.error) throw new Error(result.error.message);
-    return {id:data.id};
+    return result.data as {id?:string;requiresConfirmation:boolean;confirmation?:{driverId:string;originId:string;units:{id:string;tripId:string|null}[]};conflicts?:{code:string;tripId:string;driverName:string;createdAt:string}[]};
   });
 
 // Staff overview uses the same trip membership and live delivery status as the driver page.
