@@ -4,6 +4,8 @@ import { z } from 'zod';
 import { requireSupabaseAuth } from '@/integrations/supabase/auth-middleware';
 import { loadDeliveryGroups } from './delivery-queue.functions';
 import { deliveryStops } from './delivery-sheet';
+import { computeDeliveryRoute } from './delivery-route.functions';
+import { optimizeDriverStops } from './driver-route-planner';
 
 async function staff(context: any) {
   const allowed = await canManageDriverTrips(context.supabase,context.userId);
@@ -45,12 +47,17 @@ export const assignDeliveryTrip = createServerFn({method:'POST'}).middleware([re
       const first = rows[0];
       return {customer_code:code,name:first.full_name,phone:first.phone,address:stop.address,wallet:first.wallet_balance_cad,groups:rows,ids:rows.flatMap(g=>g.ids)};
     })}));
-    const plans = [];
-    let departure = origin.data.value.address;
-    for(let i=0;i<stops.length;i+=21){const chunk=stops.slice(i,i+21);plans.push({origin:departure,stops:chunk});departure=chunk.at(-1)!.address;}
+    // Check reassignment before spending Google quota; recheck the same snapshot on save.
+    const preflight=await admin.rpc('admin_assign_delivery_trip_confirmed',{
+      _actor:context.userId,_id:data.id,_driver:data.driverId,_origin:data.originId,_ids:ids,_route:null,_confirmation:data.confirmation??null,
+    });
+    if(preflight.error) throw new Error(preflight.error.message);
+    if(preflight.data.requiresConfirmation) return preflight.data as {requiresConfirmation:boolean;confirmation:{driverId:string;originId:string;units:{id:string;tripId:string|null}[]};conflicts:{code:string;tripId:string;driverName:string;createdAt:string}[]};
+    if(!preflight.data.requiresPlanning) return {id:data.id,requiresConfirmation:false as const};
+    const planned=await optimizeDriverStops(stops,origin.data.value.address,input=>computeDeliveryRoute(input,context));
     const result = await admin.rpc('admin_assign_delivery_trip_confirmed',{
       _actor:context.userId,_id:data.id,_driver:data.driverId,_origin:data.originId,_ids:ids,
-      _route:{origin:origin.data.value.address,plans},_confirmation:data.confirmation ?? null,
+      _route:planned.route,_confirmation:preflight.data.confirmation,
     });
     if(result.error) throw new Error(result.error.message);
     return result.data as {id?:string;requiresConfirmation:boolean;confirmation?:{driverId:string;originId:string;units:{id:string;tripId:string|null}[]};conflicts?:{code:string;tripId:string;driverName:string;createdAt:string}[]};

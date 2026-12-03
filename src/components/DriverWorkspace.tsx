@@ -14,6 +14,7 @@ import {
   scanDriverTrip,
   dispatchDriverUnits,
   generateDriverRoute,
+  replanDriverTrip,
   loadDriverRouteMaps,
   saveDriverTripNote,
 } from "@/lib/driver-trips.functions";
@@ -41,6 +42,7 @@ export function DriverWorkspace() {
     scan = useServerFn(scanDriverTrip),
     dispatch = useServerFn(dispatchDriverUnits),
     generate = useServerFn(generateDriverRoute),
+    replan = useServerFn(replanDriverTrip),
     readMaps = useServerFn(loadDriverRouteMaps),
     originsFn = useServerFn(listDriverOrigins);
   const trips = useQuery({ queryKey: ["driver-trips", driverId], queryFn: () => list(), refetchInterval: 15000 });
@@ -440,9 +442,15 @@ export function DriverWorkspace() {
                       <button className={btn + " bg-blue-600"} disabled={busy || !t.route?.plans?.length || t.route_revision !== t.revision} onClick={() => printTrip(t)}>
                         {tr("打印地图和列表")}
                       </button>
+                      <button className={btn + " ml-2 bg-blue-600"} disabled={busy || !t.route?.plans?.length || driverStopProgress(t).remaining===0} onClick={()=>void run(async()=>{
+                        const r=await replan({data:{tripId:t.id}});
+                        setMaps(old=>({...old,[driverRouteMapKey({...t,route:r.route})]:r.maps}));
+                        setMessage(tr('Google 线路已重新规划，可检查并打印'));
+                        await refresh();
+                      })}>{busy?tr('正在规划…'):tr('重新规划线路（Google）')}</button>
                       {t.route_revision !== t.revision && (
                         <p className="text-amber-300">
-                          {tr("上车清单已变化，请回到货物上车重新生成线路。")}
+                          {tr("清单已变化，请重新规划线路后打印。")}
                         </p>
                       )}
                       {t.route?.plans?.map((plan: any, index: number) => plan.stops.some((stop: any) => stop.customers.some((c: any) => visibleCustomer(t, c))) && (

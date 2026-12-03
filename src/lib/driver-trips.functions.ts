@@ -6,6 +6,7 @@ import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { requireDriver } from "./driver.functions";
 import { loadDeliveryGroups } from "./delivery-queue.functions";
 import { computeDeliveryRoute } from "./delivery-route.functions";
+import { optimizeDriverStops, pendingRouteStops } from './driver-route-planner';
 const tripInput = z.object({ tripId: z.string().uuid() });
 export const saveDriverTripNote = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
@@ -318,4 +319,20 @@ export const loadDriverRouteMaps = createServerFn({ method: "GET" })
       maps.push(r.map);
     }
     return maps;
+  });
+
+export const replanDriverTrip = createServerFn({method:'POST'}).middleware([requireSupabaseAuth])
+  .inputValidator(tripInput)
+  .handler(async ({data,context})=>{
+    const admin=await db(context);
+    const trip=await owned(admin,context.userId,data.tripId);
+    if(!trip.route?.plans?.length) throw new Error('请先生成派送线路');
+    const rows=await units(admin,trip.id);
+    const ids=rows.filter(r=>r.unit?.status==='pending').map(r=>r.queue_id);
+    const current=resolveDriverRouteAddresses(trip.route,(await loadDeliveryGroups('')).groups);
+    const stops=pendingRouteStops(current,new Set<string>(ids));
+    const planned=await optimizeDriverStops(stops,current.origin||current.plans[0]?.origin,input=>computeDeliveryRoute(input,context));
+    const saved=await admin.rpc('save_replanned_driver_route',{_actor:context.userId,_trip:trip.id,_revision:trip.revision,_ids:ids,_route:planned.route});
+    if(saved.error) throw new Error(saved.error.message);
+    return planned;
   });
