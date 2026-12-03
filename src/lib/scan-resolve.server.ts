@@ -4,11 +4,8 @@ import { normalizeScanCode } from "./scan-normalize";
 export async function resolveScanInput(db: any, raw: unknown): Promise<string> {
   const n = normalizeScanCode(raw);
   if (!n) return "";
-  try {
-    const { data, error } = await db.rpc("resolve_scan_code", { _input: n });
-    if (!error && typeof data === "string" && data) return data;
-  } catch {
-    /* fall back to the normalized code */
-  }
-  return n;
+  const { data, error } = await db.rpc("resolve_scan_code", { _input: n });
+  // Never hide ambiguous aliases or a failed lookup behind an exact-match fallback.
+  if (error) throw new Error(error.message || "单号识别失败，请稍后重试");
+  return typeof data === "string" && data ? data : n;
 }
