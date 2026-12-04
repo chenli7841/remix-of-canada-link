@@ -19,6 +19,9 @@ export type PublicProduct = {
   slug: string;
   name: string;
   name_en: string | null;
+  sale_mode?: "single" | "pack" | "unknown";
+  units_per_order_pack?: number | null;
+  order_pack_inner_unit?: string | null;
   subtitle: string | null;
   subtitle_en: string | null;
   description: string | null;
@@ -79,7 +82,7 @@ const BASE_COLS =
 // so every query below falls back to BASE_COLS and fills these in as defaults rather than
 // 500ing the whole page.
 const NEW_COLS =
-  "origin_location,origin_location_en,packaging_note,packaging_note_en,lead_time_note,lead_time_note_en,origin_port_note,origin_port_note_en,faq_items,trust_points";
+  "origin_location,origin_location_en,packaging_note,packaging_note_en,lead_time_note,lead_time_note_en,origin_port_note,origin_port_note_en,faq_items,trust_points,sale_mode,units_per_order_pack,order_pack_inner_unit";
 const SELECT_COLS = `${BASE_COLS},${NEW_COLS}`;
 const DEFAULT_TRUST_POINTS = [
   {
@@ -93,6 +96,9 @@ const DEFAULT_TRUST_POINTS = [
   { text: "全程运单追踪，节点透明", text_en: "Full tracking with visibility at every node" },
 ];
 const NEW_COLS_DEFAULTS = {
+  sale_mode: "unknown",
+  units_per_order_pack: null,
+  order_pack_inner_unit: null,
   origin_location: null,
   origin_location_en: null,
   packaging_note: null,
@@ -120,7 +126,7 @@ export const listPublicCategories = createServerFn({ method: "GET" }).handler(as
 });
 
 export const listPublicProducts = createServerFn({ method: "POST" })
-  .inputValidator((d: { category?: string; q?: string; limit?: number; page?: number; featuredOnly?: boolean } = {}) => d)
+  .inputValidator((d: { category?: string; q?: string; limit?: number; page?: number; featuredOnly?: boolean; saleMode?: "single" | "pack" | "unknown" } = {}) => d)
   .handler(async ({ data }) => {
     const sb = pubClient();
     const limit = Math.max(1, Math.min(200, data.limit ?? 100));
@@ -140,6 +146,7 @@ export const listPublicProducts = createServerFn({ method: "POST" })
         .eq("status", "active" as any);
       if (data.featuredOnly) q = q.eq("is_featured", true as any);
       if (categoryIds) q = q.in("category_id", categoryIds);
+      if (data.saleMode) q = q.eq("sale_mode" as any, data.saleMode);
       q = q.order("created_at", { ascending: false }).order("id", { ascending: false }).range((page - 1) * limit, page * limit - 1);
       if (data.q) q = q.ilike("name", `%${data.q}%`);
       return q;
@@ -148,7 +155,7 @@ export const listPublicProducts = createServerFn({ method: "POST" })
     if (isMissingNewColumn(error)) ({ data: rows, error, count } = await buildMain(BASE_COLS));
     if (error) throw new Error(error.message);
     let items = withNewColDefaultsList(rows) as any as PublicProduct[];
-    if (data.featuredOnly && items.length === 0 && !categoryIds) {
+    if (data.featuredOnly && items.length === 0 && !categoryIds && !data.saleMode) {
       // no products marked as featured yet — fall back to the most recent active products
       const buildFallback = (cols: string) =>
         sb

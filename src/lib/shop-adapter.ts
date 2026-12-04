@@ -1,5 +1,6 @@
 import type { Product } from "./mock-data";
 import type { PublicProduct } from "./shop-public.functions";
+import { formatProductPackName } from "./shop-order-unit";
 
 const CAT_EMOJI: Record<string, string> = {
   electronics: "📱",
@@ -17,7 +18,10 @@ export function adaptProduct(p: PublicProduct): Product {
   const img = p.cover_url || (Array.isArray(p.images) && p.images[0]) || CAT_EMOJI[catSlug] || "🛍️";
   return {
     slug: p.slug,
-    name: { zh: p.name, en: p.name_en || p.name },
+    saleMode: p.sale_mode,
+    unitsPerOrderPack: p.units_per_order_pack ?? undefined,
+    orderPackInnerUnit: p.order_pack_inner_unit || undefined,
+    name: { zh: formatProductPackName(p, "zh"), en: formatProductPackName(p, "en") },
     description: {
       zh: p.subtitle ?? p.description ?? "",
       en: p.subtitle_en ?? p.description_en ?? p.subtitle ?? p.description ?? "",

@@ -21,6 +21,9 @@ export type PurchaseType = "personal" | "business";
 
 export interface Product {
   slug: string;
+  saleMode?: "single" | "pack" | "unknown";
+  unitsPerOrderPack?: number;
+  orderPackInnerUnit?: string;
   name: { zh: string; en: string };
   description: { zh: string; en: string };
   priceCNY: number;

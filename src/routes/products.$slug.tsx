@@ -25,6 +25,7 @@ import {
 import { toast } from "sonner";
 import { getPublicProduct, listPublicRoutes } from "@/lib/shop-public.functions";
 import { adaptProduct } from "@/lib/shop-adapter";
+import { getOrderUnit, formatProductPackName } from "@/lib/shop-order-unit";
 import { supabase } from "@/integrations/supabase/client";
 import { ShareButtons } from "@/components/site/ShareButtons";
 
@@ -43,7 +44,7 @@ export const Route = createFileRoute("/products/$slug")({
   head: ({ params, loaderData }) => {
     const p = Array.isArray(loaderData) ? (loaderData[0] as any)?.product : (loaderData as any)?.product;
     const url = `https://china-to-canada-shopper.lovable.app/products/${params.slug}`;
-    const title = p ? `${p.name} — SinoCargo` : "Product — SinoCargo";
+    const title = p ? `${formatProductPackName(p, "zh")} - SinoCargo` : "Product - SinoCargo";
     const desc = (p?.subtitle ?? p?.description ?? "").toString().slice(0, 155);
     const img = p?.cover_url as string | undefined;
     return {
@@ -72,7 +73,7 @@ export const Route = createFileRoute("/products/$slug")({
               children: JSON.stringify({
                 "@context": "https://schema.org",
                 "@type": "Product",
-                name: p.name,
+                name: formatProductPackName(p, "zh"),
                 description: desc,
                 image: img ? [img] : undefined,
                 sku: p.slug,
@@ -167,6 +168,8 @@ function ProductDetail() {
   // toLocaleString 在字符串上不会真正格式化——选规格后价格看着"没变"或小数位不对，就是这个。
   const effectivePriceCNY = selVariant?.price_cny != null ? Number(selVariant.price_cny) : product.priceCNY;
   const effectiveStock = selVariant ? Number(selVariant.stock ?? 0) : stock;
+  const orderUnit = getOrderUnit(dp.description) ?? getOrderUnit(dp.subtitle);
+  const orderUnitLabel = orderUnit?.[lang];
 
   // 规格/产品重量、尺寸、包装数据的取值优先级：选中规格 > 商品默认值。
   // 0 是合法的规格重量/尺寸吗？不是——0 说明这个字段没真正填过，按"空"处理去看下一级。
@@ -332,6 +335,11 @@ function ProductDetail() {
               {lang === "zh" ? "库存" : "Stock"}: {effectiveStock}
             </span>
           </div>
+          {orderUnitLabel && (
+            <div className="mb-2 inline-flex rounded-lg bg-accent px-3 py-1.5 text-sm font-bold text-foreground">
+              {lang === "zh" ? `按${orderUnitLabel}销售 · 1${orderUnitLabel}起订` : `Sold per ${orderUnitLabel} · Minimum 1`}
+            </div>
+          )}
           <h1 className="font-display text-3xl font-bold sm:text-4xl">{product.name[lang]}</h1>
           {dp.brand && (
             <div className="mt-1 text-sm text-ink-soft">
@@ -358,7 +366,7 @@ function ProductDetail() {
               )}
             </div>
             <div className="mt-2 text-xs text-ink-soft">
-              {t("product.from")}
+              {orderUnitLabel ? (lang === "zh" ? `每${orderUnitLabel}售价` : `Price per ${orderUnitLabel}`) : t("product.from")}
               {displayWeightKg != null && ` · ${t("product.weight")} ${displayWeightKg}kg`}
               {displayDims && ` · ${displayDims}`}
             </div>
@@ -422,6 +430,16 @@ function ProductDetail() {
             </div>
           )}
 
+          {orderUnitLabel && (
+            <div className="mt-6 space-y-1 rounded-xl border border-border bg-surface p-4 text-sm">
+              <div className="font-semibold">{lang === "zh" ? `订购单位：1${orderUnitLabel}` : `Ordering unit: 1 ${orderUnitLabel}`}</div>
+              {packagingNote && <div className="text-ink-soft">{lang === "zh" ? "包装规格：" : "Pack specification: "}{packagingNote}</div>}
+              {dp.units_per_order_pack != null && Number(dp.units_per_order_pack) > 0 ? (
+                <div className="font-semibold">{lang === "zh" ? `每${orderUnitLabel}内含 ${dp.units_per_order_pack}${dp.order_pack_inner_unit || "件"} · 本次合计 ${qty * Number(dp.units_per_order_pack)}${dp.order_pack_inner_unit || "件"}` : `Contains ${dp.units_per_order_pack} units · ${qty * Number(dp.units_per_order_pack)} units in this order`}</div>
+              ) : !packagingNote && orderUnit?.packed ? <div className="text-ink-soft">{lang === "zh" ? "包装内数量：待核实" : "Items per package: not yet confirmed"}</div> : null}
+              <div className="text-ink-soft">{lang === "zh" ? `本次订购：${qty}${orderUnitLabel} · 商品小计 ${formatPrice(effectivePriceCNY * qty)}` : `Order quantity: ${qty} ${orderUnitLabel}${qty > 1 ? "s" : ""} · Subtotal ${formatPrice(effectivePriceCNY * qty)}`}</div>
+            </div>
+          )}
           <div className="mt-6 flex items-stretch gap-3">
             <div className="inline-flex items-center rounded-full border border-border bg-surface">
               <button
@@ -430,7 +448,7 @@ function ProductDetail() {
               >
                 <Minus className="h-4 w-4" />
               </button>
-              <span className="w-12 text-center font-semibold">{qty}</span>
+              <span className="min-w-12 px-1 text-center font-semibold">{qty}{orderUnitLabel && <span className="ml-1 text-xs text-ink-soft">{orderUnitLabel}</span>}</span>
               <button
                 onClick={() => setQty(qty + stepQty)}
                 className="grid h-12 w-12 place-items-center text-ink-soft hover:text-foreground"
@@ -558,7 +576,7 @@ function ProductDetail() {
                 </div>
                 <div className="p-3">
                   <div className="line-clamp-2 text-xs font-medium leading-snug">
-                    {lang === "zh" ? r.name : (r.name_en ?? r.name)}
+                    {formatProductPackName(r, lang)}
                   </div>
                   <div className="mt-1.5 font-display text-sm font-bold text-brand-gradient">
                     {formatPrice(Number(r.price_cny ?? 0))}

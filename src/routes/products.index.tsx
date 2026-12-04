@@ -2,9 +2,8 @@ import { createFileRoute } from "@tanstack/react-router";
 import { queryOptions, useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 import { useApp } from "@/lib/i18n";
-import { type PurchaseType } from "@/lib/mock-data";
 import { ProductCard } from "@/components/site/ProductCard";
-import { Search, User, Building2 } from "lucide-react";
+import { Search, User, Package, CircleHelp } from "lucide-react";
 import { listPublicProducts, listPublicCategories } from "@/lib/shop-public.functions";
 import { adaptProduct, adaptCategories } from "@/lib/shop-adapter";
 import { categoryPath } from "@/lib/shop-category-tree";
@@ -16,9 +15,10 @@ const catsQO = queryOptions({
 });
 
 const pageSize = 48;
-const productsQO = (category?: string, q = "", page = 1) => queryOptions({
-  queryKey: ["public", "products", category, q, page],
-  queryFn: () => listPublicProducts({ data: { category, q: q.trim() || undefined, limit: pageSize, page } }),
+type Mode = "all" | "single" | "pack" | "unknown";
+const productsQO = (category?: string, q = "", page = 1, mode: Mode = "all") => queryOptions({
+  queryKey: ["public", "products", category, q, page, mode],
+  queryFn: () => listPublicProducts({ data: { category, q: q.trim() || undefined, limit: pageSize, page, saleMode: mode === "all" ? undefined : mode } }),
   staleTime: 60_000,
 });
 
@@ -46,8 +46,6 @@ export const Route = createFileRoute("/products/")({
   component: ProductsPage,
 });
 
-type Mode = "all" | PurchaseType;
-
 function ProductsPage() {
   const { lang, t } = useApp();
   const { data: catData } = useSuspenseQuery(catsQO);
@@ -59,22 +57,18 @@ function ProductsPage() {
   const [q, setQ] = useState("");
   const path = categoryPath(catData.items, catId);
   const category = path.at(-1)?.slug;
-  const prodQ = useQuery(productsQO(category, q, page));
+  const prodQ = useQuery(productsQO(category, q, page, mode));
   const products = useMemo(() => (prodQ.data?.items ?? []).map(adaptProduct), [prodQ.data]);
   const totalPages = Math.max(1, Math.ceil((prodQ.data?.total ?? 0) / pageSize));
   const chooseCategory = (id: string) => { setCatId(id); setPage(1); };
 
-  const list = useMemo(() => {
-    return products.filter((p) => {
-      if (mode !== "all" && p.purchaseType !== mode) return false;
-      return true;
-    });
-  }, [products, mode]);
+  const list = products;
 
   const modes: { key: Mode; label: string; desc: string; icon: React.ReactNode }[] = [
     { key: "all", label: t("ptype.all"), desc: lang === "zh" ? "浏览全部商品" : "Browse everything", icon: <Search className="h-4 w-4" /> },
-    { key: "personal", label: t("ptype.personal"), desc: t("ptype.personal_desc"), icon: <User className="h-4 w-4" /> },
-    { key: "business", label: t("ptype.business"), desc: t("ptype.business_desc"), icon: <Building2 className="h-4 w-4" /> },
+    { key: "single", label: lang === "zh" ? "单件零售" : "Single-item retail", desc: lang === "zh" ? "单件、单瓶等独立商品" : "Individual items or bottles", icon: <User className="h-4 w-4" /> },
+    { key: "pack", label: lang === "zh" ? "整包装销售" : "Full-pack sales", desc: lang === "zh" ? "整盒、整袋、整箱等多件包装" : "Multipacks, boxes and cases", icon: <Package className="h-4 w-4" /> },
+    { key: "unknown", label: lang === "zh" ? "规格待确认" : "Pack size unconfirmed", desc: lang === "zh" ? "包装内件数尚未核实" : "Package contents not yet confirmed", icon: <CircleHelp className="h-4 w-4" /> },
   ];
 
   return (
@@ -84,7 +78,7 @@ function ProductsPage() {
         <p className="mt-2 text-ink-soft">{lang === "zh" ? "源头直采 · 中国发货 · 集运到加" : "Source direct · Ship from China · Consolidate to Canada"}</p>
       </header>
 
-      <div className="mb-6 grid gap-3 sm:grid-cols-3">
+      <div className="mb-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         {modes.map((m) => {
           const active = mode === m.key;
           return (

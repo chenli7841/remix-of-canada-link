@@ -5,11 +5,13 @@ import { useCart } from "@/lib/cart";
 import type { Product } from "@/lib/mock-data";
 import { ShoppingCart } from "lucide-react";
 import { toast } from "sonner";
+import { getOrderUnit } from "@/lib/shop-order-unit";
 
 export function ProductCard({ p, eager = false, priority = false }: { p: Product; eager?: boolean; priority?: boolean }) {
   const { lang, formatPrice, t } = useApp();
   const { add } = useCart();
   const navigate = useNavigate();
+  const orderUnit = getOrderUnit(p.description.zh);
 
   const handleAdd = (e: React.MouseEvent) => {
     e.preventDefault();
@@ -43,12 +45,19 @@ export function ProductCard({ p, eager = false, priority = false }: { p: Product
         </button>
       </div>
       <div className="flex flex-1 flex-col gap-2 p-4">
+        {(orderUnit || p.saleMode === "single" || p.saleMode === "pack") && (
+          <span className="self-start rounded-md bg-accent px-2 py-1 text-xs font-bold text-foreground">
+            {p.saleMode === "single" ? (lang === "zh" ? "单件零售" : "Single item") : p.saleMode === "pack" ? (lang === "zh" ? "整包装销售" : "Full pack") : null}
+            {orderUnit && (lang === "zh" ? `${p.saleMode === "single" || p.saleMode === "pack" ? " · " : ""}按${orderUnit.zh}销售 · 1${orderUnit.zh}起订` : `${p.saleMode === "single" || p.saleMode === "pack" ? " · " : ""}Sold per ${orderUnit.en} · Min 1`)}
+            {p.unitsPerOrderPack != null && p.unitsPerOrderPack > 1 && (lang === "zh" ? ` · 内含${p.unitsPerOrderPack}${p.orderPackInnerUnit || "件"}` : ` · ${p.unitsPerOrderPack} units inside`)}
+          </span>
+        )}
         <h3 className="line-clamp-2 text-sm font-semibold leading-snug">{p.name[lang]}</h3>
         <p className="line-clamp-2 text-xs text-ink-soft">{p.description[lang]}</p>
         <div className="text-[11px] text-ink-soft">{lang === "zh" ? "运费、关税待入库后另付" : "Freight and duty paid after intake"}</div>
         <div className="mt-auto flex items-end justify-between pt-2">
           <div>
-            <div className="text-[10px] uppercase tracking-wider text-ink-soft">{t("product.from")}</div>
+            <div className="text-[10px] uppercase tracking-wider text-ink-soft">{orderUnit ? (lang === "zh" ? `每${orderUnit.zh}售价` : `Per ${orderUnit.en}`) : t("product.from")}</div>
             <div className="font-display text-lg font-bold text-brand-gradient">{formatPrice(p.priceCNY)}</div>
           </div>
           {p.weightKg != null && p.weightKg > 0 && (

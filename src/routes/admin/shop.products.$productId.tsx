@@ -78,6 +78,9 @@ function ProductEdit() {
     status: "draft",
     price_cny: 0,
     procurement_cost_cad: null,
+    sale_mode_override: null,
+    units_per_order_pack: null,
+    order_pack_inner_unit: "",
     compare_price_cad: null,
     category_id: null,
     cover_url: "",
@@ -438,6 +441,25 @@ function ProductEdit() {
               placeholder="商品名"
               className={`${editableCls} font-display text-2xl font-bold sm:text-3xl`}
             />
+            <div className="mt-3 grid gap-2 rounded-lg border border-border p-3 sm:grid-cols-3">
+              <div>
+                <Label>销售方式</Label>
+                <select className={editableSmCls + " w-full"} value={form.sale_mode_override ?? ""} onChange={(e) => setForm({ ...form, sale_mode_override: e.target.value || null })}>
+                  <option value="">自动判断</option>
+                  <option value="single">单件零售</option>
+                  <option value="pack">整包装销售</option>
+                  <option value="unknown">规格待确认</option>
+                </select>
+              </div>
+              <div>
+                <Label>包装内数量</Label>
+                <input type="number" min={1} step={1} className={editableSmCls + " w-full"} value={form.units_per_order_pack ?? ""} onChange={(e) => setForm({ ...form, units_per_order_pack: e.target.value === "" ? null : Number(e.target.value) })} placeholder="待确认" />
+              </div>
+              <div>
+                <Label>包装内单位</Label>
+                <input className={editableSmCls + " w-full"} value={form.order_pack_inner_unit ?? ""} onChange={(e) => setForm({ ...form, order_pack_inner_unit: e.target.value })} placeholder="如：个、袋、瓶" />
+              </div>
+            </div>
             <div className="mt-2 grid gap-2 sm:grid-cols-2">
               <input
                 value={form.name_en ?? ""}
@@ -481,6 +503,7 @@ function ProductEdit() {
               <div className="flex items-baseline gap-3">
                 <span className="text-xs text-ink-soft">¥</span>
                 <input
+                  id="product-price-cny"
                   type="number"
                   value={String(form.price_cny ?? "")}
                   onChange={(e) => setForm({ ...form, price_cny: Number(e.target.value) || 0 })}
