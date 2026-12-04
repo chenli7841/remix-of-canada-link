@@ -66,8 +66,8 @@ function ProductsPage() {
 
   const modes: { key: Mode; label: string; desc: string; icon: React.ReactNode }[] = [
     { key: "all", label: t("ptype.all"), desc: lang === "zh" ? "浏览全部商品" : "Browse everything", icon: <Search className="h-4 w-4" /> },
-    { key: "single", label: lang === "zh" ? "单件零售" : "Single-item retail", desc: lang === "zh" ? "单件、单瓶等独立商品" : "Individual items or bottles", icon: <User className="h-4 w-4" /> },
-    { key: "pack", label: lang === "zh" ? "整包装销售" : "Full-pack sales", desc: lang === "zh" ? "整盒、整袋、整箱等多件包装" : "Multipacks, boxes and cases", icon: <Package className="h-4 w-4" /> },
+    { key: "single", label: lang === "zh" ? "个人采购" : "Personal purchasing", desc: lang === "zh" ? "按单件商品下单" : "Order individual retail items", icon: <User className="h-4 w-4" /> },
+    { key: "pack", label: lang === "zh" ? "商业采购" : "Business purchasing", desc: lang === "zh" ? "按整盒、整袋、整箱下单" : "Order full boxes, bags or cases", icon: <Package className="h-4 w-4" /> },
     { key: "unknown", label: lang === "zh" ? "规格待确认" : "Pack size unconfirmed", desc: lang === "zh" ? "包装内件数尚未核实" : "Package contents not yet confirmed", icon: <CircleHelp className="h-4 w-4" /> },
   ];
 
@@ -78,7 +78,7 @@ function ProductsPage() {
         <p className="mt-2 text-ink-soft">{lang === "zh" ? "源头直采 · 中国发货 · 集运到加" : "Source direct · Ship from China · Consolidate to Canada"}</p>
       </header>
 
-      <div className="mb-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+      <div className="mb-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
         {modes.map((m) => {
           const active = mode === m.key;
           return (

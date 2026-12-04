@@ -126,7 +126,7 @@ export const listPublicCategories = createServerFn({ method: "GET" }).handler(as
 });
 
 export const listPublicProducts = createServerFn({ method: "POST" })
-  .inputValidator((d: { category?: string; q?: string; limit?: number; page?: number; featuredOnly?: boolean; saleMode?: "single" | "pack" | "unknown" } = {}) => d)
+  .inputValidator((d: { category?: string; q?: string; limit?: number; page?: number; featuredOnly?: boolean; businessOnly?: boolean; saleMode?: "single" | "pack" | "unknown" } = {}) => d)
   .handler(async ({ data }) => {
     const sb = pubClient();
     const limit = Math.max(1, Math.min(200, data.limit ?? 100));
@@ -147,6 +147,8 @@ export const listPublicProducts = createServerFn({ method: "POST" })
       if (data.featuredOnly) q = q.eq("is_featured", true as any);
       if (categoryIds) q = q.in("category_id", categoryIds);
       if (data.saleMode) q = q.eq("sale_mode" as any, data.saleMode);
+      // Membership is additive: bulk packs retain their original catalog category.
+      if (data.businessOnly) q = q.or("sale_mode.eq.pack,allow_business.eq.true,purchase_type.eq.business");
       q = q.order("created_at", { ascending: false }).order("id", { ascending: false }).range((page - 1) * limit, page * limit - 1);
       if (data.q) q = q.ilike("name", `%${data.q}%`);
       return q;
@@ -155,7 +157,7 @@ export const listPublicProducts = createServerFn({ method: "POST" })
     if (isMissingNewColumn(error)) ({ data: rows, error, count } = await buildMain(BASE_COLS));
     if (error) throw new Error(error.message);
     let items = withNewColDefaultsList(rows) as any as PublicProduct[];
-    if (data.featuredOnly && items.length === 0 && !categoryIds && !data.saleMode) {
+    if (data.featuredOnly && items.length === 0 && !categoryIds && !data.saleMode && !data.businessOnly) {
       // no products marked as featured yet — fall back to the most recent active products
       const buildFallback = (cols: string) =>
         sb
