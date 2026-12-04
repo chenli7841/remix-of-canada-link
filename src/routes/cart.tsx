@@ -33,7 +33,6 @@ function CartPage() {
     selectedItems,
     selectedCount,
     selectedSubtotalCNY,
-    selectedWeightKg,
     serverLineFor,
   } = c;
   const { lang, formatPrice } = useApp();
@@ -170,12 +169,11 @@ function CartPage() {
           <dl className="space-y-2 text-sm">
             <Row label={tr("已选商品", "Selected")} value={`${selectedItems.length} / ${items.length}`} />
             <Row label={tr("小计", "Subtotal")} value={formatPrice(selectedSubtotalCNY)} />
-            <Row label={tr("预计总重量", "Est. weight")} value={`${selectedWeightKg.toFixed(2)} kg`} muted />
           </dl>
           <p className="mt-1.5 text-[11px] text-ink-soft">
             {tr(
-              "实际计费重量会根据发货、打包和线路规则有所调整",
-              "Actual chargeable weight may be adjusted based on shipping, packing and route rules",
+              "实际物流费用将在仓库入库量尺称重后另行计算。",
+              "Logistics charges are calculated separately after warehouse intake and measurement.",
             )}
           </p>
           <div className="my-4 h-px bg-border" />

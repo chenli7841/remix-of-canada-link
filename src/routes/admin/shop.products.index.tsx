@@ -1,4 +1,6 @@
 import { ResponsiveTable } from "@/components/admin/ResponsiveTable";
+import { ShopCategorySelect } from "@/components/admin/ShopCategorySelect";
+import { categoryLabel } from "@/lib/shop-category-tree";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -77,11 +79,7 @@ function ProductsPage() {
           <option value="">全部状态</option>
           <option value="active">在售</option><option value="draft">草稿</option><option value="archived">下架</option>
         </select>
-        <select value={catId} onChange={(e) => { setCatId(e.target.value); setPage(1); }}
-          className="rounded-md border border-white/10 bg-white/5 px-2 py-1.5 text-sm [&>option]:bg-[#0E1626]">
-          <option value="">全部分类</option>
-          {(catsQ.data?.items ?? []).map((c: any) => <option key={c.id} value={c.id}>{c.name}</option>)}
-        </select>
+        <ShopCategorySelect categories={catsQ.data?.items ?? []} value={catId} onChange={id => { setCatId(id); setPage(1); setSelected(new Set()); }} />
         {selected.size > 0 && (
           <div className="ml-auto flex items-center gap-2 text-xs">
             <span className="text-slate-400">已选 {selected.size} 项</span>
@@ -114,7 +112,7 @@ function ProductsPage() {
                   <td className="p-3"><input type="checkbox" checked={selected.has(p.id)} onChange={() => toggle(p.id)}/></td>
                   <td className="p-3 font-mono text-xs">{p.sku}</td>
                   <td className="p-3">{p.name}</td>
-                  <td className="p-3 text-xs text-slate-400">{p.category?.name ?? "—"}</td>
+                  <td className="p-3 text-xs text-slate-400">{categoryLabel(catsQ.data?.items ?? [], p.category_id) || p.category?.name || "—"}</td>
                   <td className="p-3 text-right">¥{Number(p.price_cny).toFixed(2)}</td>
                   <td className="p-3 text-right">{p.total_stock}</td>
                   <td className="p-3 text-right">{p.sold_count}</td>

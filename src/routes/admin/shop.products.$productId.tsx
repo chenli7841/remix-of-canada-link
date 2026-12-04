@@ -1,4 +1,5 @@
 import { EntityActionLogs } from "@/components/admin/EntityActionLogs";
+import { ShopCategorySelect } from "@/components/admin/ShopCategorySelect";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -76,6 +77,7 @@ function ProductEdit() {
     brand: "",
     status: "draft",
     price_cny: 0,
+    procurement_cost_cad: null,
     compare_price_cad: null,
     category_id: null,
     cover_url: "",
@@ -130,7 +132,6 @@ function ProductEdit() {
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
   const [featuredCount, setFeaturedCount] = useState(0);
-  const [expandedVariant, setExpandedVariant] = useState<Record<number, boolean>>({});
   const [variantBusy, setVariantBusy] = useState<Record<string, "save" | "del" | undefined>>({});
   const [variantSaved, setVariantSaved] = useState<Record<string, boolean>>({});
   const totalStock = q.data?.product ? (q.data.product as any).total_stock : null;
@@ -150,6 +151,7 @@ function ProductEdit() {
       const p: any = q.data.product;
       setForm({
         ...p,
+        procurement_cost_cad: q.data.procurement_cost_cad ?? null,
         images: Array.isArray(p.images) ? p.images : [],
         detail_blocks: Array.isArray(p.detail_blocks) ? p.detail_blocks : [],
         available_route_codes: Array.isArray(p.available_route_codes) ? p.available_route_codes : [],
@@ -384,18 +386,8 @@ function ProductEdit() {
             />
           </UtilField>
           <UtilField label="分类">
-            <select
-              value={form.category_id ?? ""}
-              onChange={(e) => setForm({ ...form, category_id: e.target.value || null })}
-              className={utilInputCls}
-            >
-              <option value="">未分类</option>
-              {(catsQ.data?.items ?? []).map((c: any) => (
-                <option key={c.id} value={c.id}>
-                  {c.name}
-                </option>
-              ))}
-            </select>
+            <ShopCategorySelect categories={catsQ.data?.items ?? []} value={form.category_id ?? ""}
+              emptyLabel="未分类" onChange={id => setForm({ ...form, category_id: id || null })} />
           </UtilField>
           <UtilField label="状态">
             <select
@@ -507,6 +499,21 @@ function ProductEdit() {
                   className={editableSmCls + " w-24"}
                 />
               </div>
+              <div className="mt-4 rounded-lg border border-border bg-muted/30 p-3">
+                <label htmlFor="procurement-cost-cad" className="mb-1 block text-xs font-semibold text-ink-soft">
+                  采购成本 CAD · 仅后台可见
+                </label>
+                <input
+                  id="procurement-cost-cad"
+                  type="number"
+                  min="0"
+                  step="0.1"
+                  value={form.procurement_cost_cad ?? ""}
+                  onChange={(e) => setForm({ ...form, procurement_cost_cad: e.target.value === "" ? null : Number(e.target.value) })}
+                  className={lockedInputCls + " max-w-40"}
+                  placeholder="未填写"
+                />
+              </div>
               {Number(form.customs_mfn_rate ?? 0) +
                 Number(form.customs_gst_rate ?? 0) +
                 Number(form.customs_antidumping_rate ?? 0) >
@@ -542,7 +549,6 @@ function ProductEdit() {
               )}
               <div className="flex flex-col gap-2">
                 {variants.map((v, i) => {
-                  const open = !!expandedVariant[i];
                   return (
                     <div
                       key={v.id ?? i}
@@ -592,12 +598,6 @@ function ProductEdit() {
                           {v.is_active === false ? "已停用" : "启用中"}
                         </button>
                         <button
-                          onClick={() => setExpandedVariant({ ...expandedVariant, [i]: !open })}
-                          className="ml-auto rounded-full border border-border bg-surface px-2 py-0.5 text-[10px] font-semibold text-ink-soft hover:bg-accent"
-                        >
-                          {open ? "收起重量/包装 ▲" : "设置重量/包装 ▼"}
-                        </button>
-                        <button
                           onClick={() => saveOneVariant(i)}
                           disabled={variantBusy[String(v.id)] === "save"}
                           className="rounded-full border border-brand/40 bg-brand/10 px-2 py-0.5 text-[10px] font-semibold text-brand hover:bg-brand/20 disabled:opacity-50"
@@ -619,74 +619,6 @@ function ProductEdit() {
                         </button>
                       </div>
 
-                      {open && (
-                        <div className="mt-2 space-y-2 border-t border-brand/20 pt-2">
-                          <div>
-                            <div className="mb-1 text-[10px] uppercase tracking-wider text-ink-soft">
-                              单件参考重量/尺寸（实际收费以入库量尺为准）
-                            </div>
-                            <div className="grid grid-cols-4 gap-1.5">
-                              <VariantNum
-                                placeholder="重量 kg"
-                                value={v.weight_kg}
-                                onChange={(x) => updateVariant(i, { weight_kg: x })}
-                              />
-                              <VariantNum
-                                placeholder="长 cm"
-                                value={v.length_cm}
-                                onChange={(x) => updateVariant(i, { length_cm: x })}
-                              />
-                              <VariantNum
-                                placeholder="宽 cm"
-                                value={v.width_cm}
-                                onChange={(x) => updateVariant(i, { width_cm: x })}
-                              />
-                              <VariantNum
-                                placeholder="高 cm"
-                                value={v.height_cm}
-                                onChange={(x) => updateVariant(i, { height_cm: x })}
-                              />
-                            </div>
-                          </div>
-                          <div>
-                            <div className="mb-1 text-[10px] uppercase tracking-wider text-ink-soft">
-                              包装参考信息（不在下单时生成箱号）
-                            </div>
-                            <div className="grid grid-cols-3 gap-1.5 sm:grid-cols-6">
-                              <VariantNum
-                                placeholder="内件数"
-                                value={v.pack_qty}
-                                onChange={(x) => updateVariant(i, { pack_qty: x })}
-                              />
-                              <VariantNum
-                                placeholder="重量 kg"
-                                value={v.pack_weight_kg}
-                                onChange={(x) => updateVariant(i, { pack_weight_kg: x })}
-                              />
-                              <VariantNum
-                                placeholder="长 cm"
-                                value={v.pack_length_cm}
-                                onChange={(x) => updateVariant(i, { pack_length_cm: x })}
-                              />
-                              <VariantNum
-                                placeholder="宽 cm"
-                                value={v.pack_width_cm}
-                                onChange={(x) => updateVariant(i, { pack_width_cm: x })}
-                              />
-                              <VariantNum
-                                placeholder="高 cm"
-                                value={v.pack_height_cm}
-                                onChange={(x) => updateVariant(i, { pack_height_cm: x })}
-                              />
-                              <VariantNum
-                                placeholder="体积 m³"
-                                value={v.pack_volume_m3}
-                                onChange={(x) => updateVariant(i, { pack_volume_m3: x })}
-                              />
-                            </div>
-                          </div>
-                        </div>
-                      )}
                     {v.id && <EntityActionLogs compact entityType={["shop_variant", "shop_stock"]} entityId={v.id} title="规格及库存操作记录"/>}</div>
                   );
                 })}
@@ -694,7 +626,7 @@ function ProductEdit() {
               {variants.length > 0 && (
                 <p className="mt-2 text-[10.5px] text-ink-soft">
                   每个规格独立「保存 / 删除」，与顶部商品「保存」互不影响。被历史订单/库存流水引用过的规格删除时会自动改为「停用」保留记录。SKU
-                  可手动改；库存请到「库存流水」页面调整。重量/包装留空的规格，下单时按商品默认值计费。
+                  可手动改；库存请到「库存流水」页面调整。运输线路、重量、尺寸及运费均在仓库处理。
                 </p>
               )}
             </div>
@@ -811,161 +743,26 @@ function ProductEdit() {
           </div>
         </Card>
 
-        {/* ===== 商品规格 —— 集中显示：品牌已在上面标题区编辑；这里是 HS Code + 个人/商业两种
-             采购模式各自的默认重量/尺寸/包装参数。跟「运费与包装规格」「规格选择」里说的一样，
-             这一张卡片就是"商品默认值"的唯一出处，某个 SKU 没单独设置时就退回用这里的数值。 ===== */}
-        <Card title="商品规格" hint="对应前台「商品规格」表 · 也是个人/商业采购的默认重量与包装值">
+        {/* 商品 HS Code 用于仓库收货后的关税计算。 */}
+        <Card title="商品规格" hint="HS Code 用于后续仓库核算关税，物流费用另行支付">
+          <div>
+            <Label>商品重量 KG（选填，仅用于展示）</Label>
+            <input
+              type="number"
+              min="0.001"
+              step="0.001"
+              value={form.weight_kg ?? ""}
+              onChange={(e) => setForm({ ...form, weight_kg: e.target.value === "" ? null : Number(e.target.value) })}
+              className={editableSmCls + " w-full"}
+              placeholder="未填写则前台不显示"
+            />
+            <p className="mt-1 text-xs text-ink-soft">仅为商品资料，不参与运费或计费重量计算。</p>
+          </div>
           <div className="sm:col-span-2">
             <Label>HS Code（查询后自动带出关税率）</Label>
             <HsCodeField form={form} setForm={setForm} />
           </div>
 
-          <div className="mt-4 border-t border-border pt-4">
-            <div className="mb-2 text-[11px] uppercase tracking-wider text-ink-soft">
-              个人采购 · 单件重量/尺寸（默认值，某个规格没单独设置时用这个）
-            </div>
-            <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-              <div>
-                <Label>重量 kg</Label>
-                <input
-                  type="number"
-                  value={String(form.weight_kg ?? "")}
-                  onChange={(e) =>
-                    setForm({
-                      ...form,
-                      weight_kg: e.target.value === "" ? null : Number(e.target.value),
-                    })
-                  }
-                  className={editableSmCls + " w-full"}
-                />
-              </div>
-              <div>
-                <Label>长 cm</Label>
-                <input
-                  type="number"
-                  value={String(form.length_cm ?? "")}
-                  onChange={(e) =>
-                    setForm({
-                      ...form,
-                      length_cm: e.target.value === "" ? null : Number(e.target.value),
-                    })
-                  }
-                  className={editableSmCls + " w-full"}
-                />
-              </div>
-              <div>
-                <Label>宽 cm</Label>
-                <input
-                  type="number"
-                  value={String(form.width_cm ?? "")}
-                  onChange={(e) =>
-                    setForm({
-                      ...form,
-                      width_cm: e.target.value === "" ? null : Number(e.target.value),
-                    })
-                  }
-                  className={editableSmCls + " w-full"}
-                />
-              </div>
-              <div>
-                <Label>高 cm</Label>
-                <input
-                  type="number"
-                  value={String(form.height_cm ?? "")}
-                  onChange={(e) =>
-                    setForm({
-                      ...form,
-                      height_cm: e.target.value === "" ? null : Number(e.target.value),
-                    })
-                  }
-                  className={editableSmCls + " w-full"}
-                />
-              </div>
-            </div>
-          </div>
-
-          <div className="mt-4 border-t border-border pt-4">
-            <div className="mb-2 text-[11px] uppercase tracking-wider text-ink-soft">
-              商业采购 · 包装件数/重量/尺寸/体积（默认值，某个规格没单独设置时用这个）
-            </div>
-            <div className="grid gap-3 sm:grid-cols-2">
-              <div>
-                <Label>每包装件数</Label>
-                <input
-                  type="number"
-                  value={String(form.pack_qty ?? 1)}
-                  onChange={(e) => setForm({ ...form, pack_qty: Number(e.target.value) || 1 })}
-                  className={editableSmCls + " w-full"}
-                />
-              </div>
-              <div>
-                <Label>包装重量 kg</Label>
-                <input
-                  type="number"
-                  value={String(form.pack_weight_kg ?? "")}
-                  onChange={(e) =>
-                    setForm({
-                      ...form,
-                      pack_weight_kg: e.target.value === "" ? null : Number(e.target.value),
-                    })
-                  }
-                  className={editableSmCls + " w-full"}
-                />
-              </div>
-              <div>
-                <Label>包装体积 m³</Label>
-                <input
-                  type="number"
-                  value={String(form.pack_volume_m3 ?? "")}
-                  onChange={(e) =>
-                    setForm({
-                      ...form,
-                      pack_volume_m3: e.target.value === "" ? null : Number(e.target.value),
-                    })
-                  }
-                  className={editableSmCls + " w-full"}
-                />
-              </div>
-              <div>
-                <Label>包装长×宽×高 cm</Label>
-                <div className="flex gap-1.5">
-                  <input
-                    type="number"
-                    value={String(form.pack_length_cm ?? "")}
-                    onChange={(e) =>
-                      setForm({
-                        ...form,
-                        pack_length_cm: e.target.value === "" ? null : Number(e.target.value),
-                      })
-                    }
-                    className={editableSmCls + " w-full"}
-                  />
-                  <input
-                    type="number"
-                    value={String(form.pack_width_cm ?? "")}
-                    onChange={(e) =>
-                      setForm({
-                        ...form,
-                        pack_width_cm: e.target.value === "" ? null : Number(e.target.value),
-                      })
-                    }
-                    className={editableSmCls + " w-full"}
-                  />
-                  <input
-                    type="number"
-                    value={String(form.pack_height_cm ?? "")}
-                    onChange={(e) =>
-                      setForm({
-                        ...form,
-                        pack_height_cm: e.target.value === "" ? null : Number(e.target.value),
-                      })
-                    }
-                    className={editableSmCls + " w-full"}
-                  />
-                </div>
-              </div>
-            </div>
-          </div>
         </Card>
 
         {/* ===== 包装与发货说明 ===== */}
@@ -1202,28 +999,6 @@ function UtilField({ label, children }: { label: string; children: any }) {
 
 function Label({ children }: { children: any }) {
   return <div className="mb-1 text-[10.5px] uppercase tracking-wider text-ink-soft">{children}</div>;
-}
-
-// Small numeric field for the per-variant weight/packaging rows. Empty input = null
-// (falls back to the product-level value at checkout), not 0.
-function VariantNum({
-  value,
-  onChange,
-  placeholder,
-}: {
-  value: number | null | undefined;
-  onChange: (v: number | null) => void;
-  placeholder: string;
-}) {
-  return (
-    <input
-      type="number"
-      value={value ?? ""}
-      onChange={(e) => onChange(e.target.value === "" ? null : Number(e.target.value))}
-      placeholder={placeholder}
-      className="w-full rounded-md border border-border bg-surface px-1.5 py-1 text-[11px] focus:border-brand focus:outline-none"
-    />
-  );
 }
 
 // 每个规格（SKU）自己的一张图——常驻显示在规格行里（不藏进"展开"面板），

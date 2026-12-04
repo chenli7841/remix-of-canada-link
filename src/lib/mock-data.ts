@@ -24,7 +24,8 @@ export interface Product {
   name: { zh: string; en: string };
   description: { zh: string; en: string };
   priceCNY: number;
-  weightKg: number;
+  /** Optional product information only; never used for logistics charges. */
+  weightKg?: number;
   category: string;
   image: string; // emoji fallback or url
   badge?: { zh: string; en: string };

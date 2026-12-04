@@ -51,7 +51,7 @@ function Home() {
   const { data: prodData } = useSuspenseQuery(homeProductsQO);
   const { data: catData } = useSuspenseQuery(homeCatsQO);
   const featured = prodData.items.slice(0, 12).map(adaptProduct);
-  const categories = adaptCategories(catData.items);
+  const categories = adaptCategories(catData.items).filter(c => !c.parentId);
 
   return (
     <>

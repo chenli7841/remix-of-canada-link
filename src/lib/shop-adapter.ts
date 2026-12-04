@@ -23,7 +23,9 @@ export function adaptProduct(p: PublicProduct): Product {
       en: p.subtitle_en ?? p.description_en ?? p.subtitle ?? p.description ?? "",
     },
     priceCNY: Number(p.price_cny ?? 0),
-    weightKg: Number(p.weight_kg ?? 0.5),
+    weightKg: p.weight_kg != null && Number.isFinite(Number(p.weight_kg)) && Number(p.weight_kg) > 0
+      ? Number(p.weight_kg)
+      : undefined,
     category: catSlug,
     image: img,
     purchaseType: "personal",
@@ -36,9 +38,11 @@ export function adaptProduct(p: PublicProduct): Product {
   } as Product;
 }
 
-export function adaptCategories(cats: { slug: string; name: string; name_en: string | null }[]) {
+export function adaptCategories(cats: { id: string; parent_id?: string | null; slug: string; name: string; name_en: string | null }[]) {
   return cats.map((c) => ({
     slug: c.slug,
+    id: c.id,
+    parentId: c.parent_id ?? null,
     name: { zh: c.name, en: c.name_en ?? c.name },
     icon: CAT_EMOJI[c.slug] ?? "🛍️",
   }));

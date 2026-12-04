@@ -1,6 +1,7 @@
 import { createServerFn } from "@tanstack/react-start";
 import { createClient } from "@supabase/supabase-js";
 import type { Database } from "@/integrations/supabase/types";
+import { categoryDescendants } from "@/lib/shop-category-tree";
 
 function pubClient() {
   // 服务端进程偶尔拿不到非 VITE_ 前缀的环境变量（例如 .env 更新后热重载），
@@ -111,7 +112,7 @@ export const listPublicCategories = createServerFn({ method: "GET" }).handler(as
   const sb = pubClient();
   const { data, error } = await sb
     .from("product_categories")
-    .select("id,slug,name,name_en,cover_url,sort_order")
+    .select("id,parent_id,slug,name,name_en,cover_url,sort_order")
     .eq("is_active", true)
     .order("sort_order");
   if (error) throw new Error(error.message);
@@ -119,25 +120,35 @@ export const listPublicCategories = createServerFn({ method: "GET" }).handler(as
 });
 
 export const listPublicProducts = createServerFn({ method: "POST" })
-  .inputValidator((d: { category?: string; q?: string; limit?: number; featuredOnly?: boolean } = {}) => d)
+  .inputValidator((d: { category?: string; q?: string; limit?: number; page?: number; featuredOnly?: boolean } = {}) => d)
   .handler(async ({ data }) => {
     const sb = pubClient();
-    const limit = Math.min(200, data.limit ?? 100);
+    const limit = Math.max(1, Math.min(200, data.limit ?? 100));
+    const page = Math.max(1, data.page ?? 1);
+    let categoryIds: string[] | undefined;
+    if (data.category && data.category !== "all") {
+      const { data: nodes, error } = await sb.from("product_categories").select("id,parent_id,name,slug").eq("is_active", true);
+      if (error) throw new Error(error.message);
+      const selected = nodes?.find(c => c.slug === data.category);
+      if (!selected) return { items: [], total: 0 };
+      categoryIds = categoryDescendants(nodes ?? [], selected.id);
+    }
     const buildMain = (cols: string) => {
       let q = sb
         .from("products")
-        .select(cols)
+        .select(cols, { count: "exact" })
         .eq("status", "active" as any);
       if (data.featuredOnly) q = q.eq("is_featured", true as any);
-      q = q.order("created_at", { ascending: false }).limit(limit);
+      if (categoryIds) q = q.in("category_id", categoryIds);
+      q = q.order("created_at", { ascending: false }).order("id", { ascending: false }).range((page - 1) * limit, page * limit - 1);
       if (data.q) q = q.ilike("name", `%${data.q}%`);
       return q;
     };
-    let { data: rows, error } = await buildMain(SELECT_COLS);
-    if (isMissingNewColumn(error)) ({ data: rows, error } = await buildMain(BASE_COLS));
+    let { data: rows, error, count } = await buildMain(SELECT_COLS);
+    if (isMissingNewColumn(error)) ({ data: rows, error, count } = await buildMain(BASE_COLS));
     if (error) throw new Error(error.message);
     let items = withNewColDefaultsList(rows) as any as PublicProduct[];
-    if (data.featuredOnly && items.length === 0) {
+    if (data.featuredOnly && items.length === 0 && !categoryIds) {
       // no products marked as featured yet — fall back to the most recent active products
       const buildFallback = (cols: string) =>
         sb
@@ -151,10 +162,7 @@ export const listPublicProducts = createServerFn({ method: "POST" })
       if (fbErr) throw new Error(fbErr.message);
       items = withNewColDefaultsList(fallbackRows) as any as PublicProduct[];
     }
-    if (data.category && data.category !== "all") {
-      items = items.filter((p) => p.category?.slug === data.category);
-    }
-    return { items };
+    return { items, total: count ?? items.length };
   });
 
 export const getPublicProduct = createServerFn({ method: "POST" })

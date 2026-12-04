@@ -178,25 +178,19 @@ function ProductDetail() {
   };
 
   // 单件/销售单位——只有规格上有，商品级别没有对应字段可回退（products 表没有 length_cm 等列）
-  const unitWeightKg = hasNum(selVariant?.weight_kg)
-    ? Number(selVariant.weight_kg)
-    : hasNum(dp.weight_kg)
-      ? Number(dp.weight_kg)
-      : null;
   const unitLengthCm = hasNum(selVariant?.length_cm) ? Number(selVariant.length_cm) : null;
   const unitWidthCm = hasNum(selVariant?.width_cm) ? Number(selVariant.width_cm) : null;
   const unitHeightCm = hasNum(selVariant?.height_cm) ? Number(selVariant.height_cm) : null;
 
   // 包装件数/重量/尺寸/体积——规格 > 商品默认值
   const packQty = pickField(selVariant?.pack_qty, dp.pack_qty) ?? 1;
-  const packWeightKg = pickField(selVariant?.pack_weight_kg, dp.pack_weight_kg);
   const packLengthCm = pickField(selVariant?.pack_length_cm, dp.pack_length_cm);
   const packWidthCm = pickField(selVariant?.pack_width_cm, dp.pack_width_cm);
   const packHeightCm = pickField(selVariant?.pack_height_cm, dp.pack_height_cm);
   const packVolumeM3 = pickField(selVariant?.pack_volume_m3, dp.pack_volume_m3);
 
   // 价格卡 / 运费试算展示用哪套数据，按当前采购模式切：个人 = 单件，商业 = 整包
-  const displayWeightKg = mode === "business" ? packWeightKg : unitWeightKg;
+  const displayWeightKg = product.weightKg ?? null;
   const displayDims =
     mode === "business"
       ? packLengthCm && packWidthCm && packHeightCm
@@ -233,12 +227,10 @@ function ProductDetail() {
           sku: selVariant.sku,
           label: [selVariant.attrs?.color, selVariant.attrs?.size].filter(Boolean).join(" / ") || selVariant.sku,
           priceCNY: effectivePriceCNY,
-          weightKg: numOrUndef(selVariant.weight_kg),
           lengthCm: numOrUndef(selVariant.length_cm),
           widthCm: numOrUndef(selVariant.width_cm),
           heightCm: numOrUndef(selVariant.height_cm),
           packQty: numOrUndef(selVariant.pack_qty),
-          packWeightKg: numOrUndef(selVariant.pack_weight_kg),
           packLengthCm: numOrUndef(selVariant.pack_length_cm),
           packWidthCm: numOrUndef(selVariant.pack_width_cm),
           packHeightCm: numOrUndef(selVariant.pack_height_cm),

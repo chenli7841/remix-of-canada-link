@@ -1,6 +1,7 @@
 import { createServerFn } from "@tanstack/react-start";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { recordAdminLog } from "@/lib/admin-log";
+import { categoryDescendants, categoryPath } from "@/lib/shop-category-tree";
 
 async function assertStaff(supabase: any, userId: string) {
   const { data } = await supabase.rpc("is_staff", { _user_id: userId });
@@ -25,6 +26,20 @@ export const saveCategory = createServerFn({ method: "POST" })
     await assertStaff(context.supabase, context.userId);
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
     const { id, ...rest } = data;
+    if (rest.parent_id !== undefined) {
+      const { data: nodes, error: treeError } = await supabaseAdmin.from("product_categories").select("id,parent_id,name,slug");
+      if (treeError) throw new Error(treeError.message);
+      const tree = nodes ?? [];
+      const parent = rest.parent_id || null;
+      if (parent) {
+        const path = categoryPath(tree, parent);
+        const descendants = id ? categoryDescendants(tree, id) : [];
+        if (!path.length || descendants.includes(parent)) throw new Error("分类不能循环引用或选择不存在的上级");
+        const subtreeDepth = id ? Math.max(1, ...descendants.map(child => categoryPath(tree, child).length - categoryPath(tree, id).length + 1)) : 1;
+        if (path.length + subtreeDepth > 3) throw new Error("商品分类最多支持三级");
+      }
+      rest.parent_id = parent;
+    }
     const op = id
       ? supabaseAdmin.from("product_categories").update(rest).eq("id", id)
       : supabaseAdmin.from("product_categories").insert(rest).select("id").single();
@@ -83,7 +98,11 @@ export const listProducts = createServerFn({ method: "POST" })
       .select("*, category:product_categories(name)", { count: "exact" })
       .order("created_at", { ascending: false });
     if (data.status) q = q.eq("status", data.status as any);
-    if (data.category_id) q = q.eq("category_id", data.category_id);
+    if (data.category_id) {
+      const { data: nodes, error } = await supabaseAdmin.from("product_categories").select("id,parent_id,name,slug");
+      if (error) throw new Error(error.message);
+      q = q.in("category_id", categoryDescendants(nodes ?? [], data.category_id));
+    }
     if (data.q) q = q.or(`name.ilike.%${data.q}%,sku.ilike.%${data.q}%`);
     const { data: rows, error, count } = await q.range((page - 1) * pageSize, page * pageSize - 1);
     if (error) throw new Error(error.message);
@@ -96,11 +115,13 @@ export const getProduct = createServerFn({ method: "POST" })
   .handler(async ({ data, context }) => {
     await assertStaff(context.supabase, context.userId);
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
-    const [{ data: product }, { data: variants }] = await Promise.all([
+    const [{ data: product }, { data: variants }, costResult] = await Promise.all([
       supabaseAdmin.from("products").select("*, category:product_categories(id,name)").eq("id", data.id).maybeSingle(),
       supabaseAdmin.from("product_variants").select("*").eq("product_id", data.id).order("created_at"),
+      (supabaseAdmin as any).from("product_procurement_costs").select("cost_cad").eq("product_id", data.id).maybeSingle(),
     ]);
     if (!product) throw new Error("Not found");
+    if (costResult.error) throw new Error(costResult.error.message);
     const variantIds = (variants ?? []).map((v: any) => v.id);
     let stocks: any[] = [];
     if (variantIds.length) {
@@ -110,7 +131,7 @@ export const getProduct = createServerFn({ method: "POST" })
         .in("variant_id", variantIds);
       stocks = s ?? [];
     }
-    return { product, variants: variants ?? [], stocks };
+    return { product, variants: variants ?? [], stocks, procurement_cost_cad: costResult.data?.cost_cad ?? null };
   });
 
 export const saveProduct = createServerFn({ method: "POST" })
@@ -119,7 +140,16 @@ export const saveProduct = createServerFn({ method: "POST" })
   .handler(async ({ data, context }) => {
     await assertStaff(context.supabase, context.userId);
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
-    const { id, variants, category, total_stock, sold_count, created_at, updated_at, ...rest } = data;
+    const { id, variants, category, total_stock, sold_count, created_at, updated_at, procurement_cost_cad, ...rest } = data;
+    if (rest.weight_kg !== undefined && rest.weight_kg !== null) {
+      const weight = Number(rest.weight_kg);
+      if (!Number.isFinite(weight) || weight < 0) throw new Error("商品重量必须是有效的非负数字");
+      rest.weight_kg = weight === 0 ? null : weight;
+    }
+    if (procurement_cost_cad !== undefined && procurement_cost_cad !== null &&
+        (typeof procurement_cost_cad !== "number" || !Number.isFinite(procurement_cost_cad) || procurement_cost_cad < 0 || procurement_cost_cad >= 100000000000)) {
+      throw new Error("采购成本必须是有效的非负 CAD 金额");
+    }
     // Deprecated product-specific logistics settings cannot be re-enabled by old clients.
     Object.assign(rest, {
       purchase_type: "personal", allow_personal: true, allow_business: false, moq: 1,
@@ -148,6 +178,14 @@ export const saveProduct = createServerFn({ method: "POST" })
       const { data: inserted, error } = await supabaseAdmin.from("products").insert(rest).select("id").single();
       if (error) throw new Error(error.message);
       pid = inserted!.id;
+    }
+    if (procurement_cost_cad !== undefined) {
+      const { error } = await (supabaseAdmin as any).from("product_procurement_costs").upsert({
+        product_id: pid,
+        cost_cad: procurement_cost_cad === null ? null : Math.round(procurement_cost_cad * 10) / 10,
+        updated_at: new Date().toISOString(),
+      }, { onConflict: "product_id" });
+      if (error) throw new Error(`采购成本保存失败：${error.message}`);
     }
     // Variants are managed row-by-row via saveVariant / deleteVariant once the product
     // exists. Only a brand-new product seeds its initial rows here, so the "create product

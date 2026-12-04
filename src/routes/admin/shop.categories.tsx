@@ -5,6 +5,7 @@ import { useServerFn } from "@tanstack/react-start";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { listCategories, saveCategory, deleteCategory } from "@/lib/shop.functions";
+import { categoryPath, categoryDescendants, categoryLabel } from "@/lib/shop-category-tree";
 import { Tag, Loader2, Plus, Save, Trash2 } from "lucide-react";
 
 export const Route = createFileRoute("/admin/shop/categories")({ component: CategoriesPage });
@@ -15,13 +16,18 @@ function CategoriesPage() {
   const del = useServerFn(deleteCategory);
   const qc = useQueryClient();
   const q = useQuery({ queryKey: ["shop-cats"], queryFn: () => fetchList() });
-  const [form, setForm] = useState<any>({ name: "", slug: "", sort_order: 0, is_active: true });
+  const [form, setForm] = useState<any>({ name: "", slug: "", sort_order: 0, is_active: true, parent_id: null });
   const [editing, setEditing] = useState<any>(null);
+  const cats = q.data?.items ?? [];
+  const excluded = new Set(editing ? categoryDescendants(cats, editing.id) : []);
+  const parents = cats.filter(c => !excluded.has(c.id) && categoryPath(cats, c.id).length < 3);
+  const [error, setError] = useState("");
 
   const onSave = async () => {
-    await save({ data: editing ?? form });
+    setError("");
+    try { await save({ data: editing ?? form }); } catch (e) { setError(e instanceof Error ? e.message : String(e)); return; }
     setEditing(null);
-    setForm({ name: "", slug: "", sort_order: 0, is_active: true });
+    setForm({ name: "", slug: "", sort_order: 0, is_active: true, parent_id: null });
     qc.invalidateQueries({ queryKey: ["shop-cats"] });
   };
   const onDelete = async (id: string) => {
@@ -44,7 +50,7 @@ function CategoriesPage() {
               <tbody className="divide-y divide-white/5">
                 {(q.data?.items ?? []).map((c: any) => (
                   <tr key={c.id} className="hover:bg-white/5">
-                    <td className="p-3">{c.name}<EntityActionLogs compact entityType="shop_category" entityId={c.id}/></td>
+                    <td className="p-3">{categoryLabel(cats, c.id)}<EntityActionLogs compact entityType="shop_category" entityId={c.id}/></td>
                     <td className="p-3 font-mono text-xs text-slate-400">{c.slug}</td>
                     <td className="p-3 text-right">{c.sort_order}</td>
                     <td className="p-3">{c.is_active ? <span className="text-emerald-300">启用</span> : <span className="text-slate-500">停用</span>}</td>
@@ -66,6 +72,14 @@ function CategoriesPage() {
             {editing && <button onClick={() => setEditing(null)} className="text-xs text-slate-400 hover:text-white">取消</button>}
           </div>
           <div className="space-y-3">
+            <Field label="上级分类（留空为一级）">
+              <select className="w-full rounded-md border border-white/10 bg-white/5 px-2 py-1.5 text-sm [&>option]:bg-[#0E1626]"
+                value={(editing ?? form).parent_id ?? ""} onChange={e => editing ? setEditing({ ...editing, parent_id: e.target.value || null }) : setForm({ ...form, parent_id: e.target.value || null })}>
+                <option value="">一级分类</option>
+                {parents.map(c => <option key={c.id} value={c.id}>{categoryLabel(cats, c.id)}</option>)}
+              </select>
+            </Field>
+            {error && <p className="text-xs text-rose-400">{error}</p>}
             <Field label="名称"><Input value={(editing ?? form).name} onChange={v => editing ? setEditing({ ...editing, name: v }) : setForm({ ...form, name: v })}/></Field>
             <Field label="英文名"><Input value={(editing ?? form).name_en ?? ""} onChange={v => editing ? setEditing({ ...editing, name_en: v }) : setForm({ ...form, name_en: v })}/></Field>
             <Field label="Slug"><Input value={(editing ?? form).slug} onChange={v => editing ? setEditing({ ...editing, slug: v }) : setForm({ ...form, slug: v })}/></Field>

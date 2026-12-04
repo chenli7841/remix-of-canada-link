@@ -12,9 +12,8 @@ import type { Product } from "./mock-data";
 import { useAuth } from "@/lib/auth";
 import { supabase } from "@/integrations/supabase/client";
 
-// A selected variant, as picked on the product page. Every weight/dims/pack field is
-// optional — when a variant doesn't set one, the line falls back to the product's own
-// value (same fallback order the checkout pricing functions use server-side).
+// A selected variant, as picked on the product page. Logistics charges are determined
+// by warehouse intake and measurement, not by product weights or packaging values.
 export interface CartVariant {
   id: string;
   sku: string;
@@ -37,7 +36,7 @@ export interface CartLine {
   nameEn: string;
   image: string;
   priceCNY: number;
-  weightKg: number;
+  weightKg?: number;
   purchaseType: "personal" | "business";
   moq?: number;
   packQty?: number;
@@ -59,18 +58,6 @@ export interface CartLine {
 // exactly as before.
 export function cartLineKey(i: { slug: string; variantId?: string }): string {
   return i.variantId ? `${i.slug}::${i.variantId}` : i.slug;
-}
-
-// Personal: per-unit chargeable weight × quantity.
-// Business: package/carton weight × number of packs (quantity ÷ units-per-pack) — falls
-// back to the personal formula if no pack weight has been configured for the product yet.
-// This is a client-side estimate only — the authoritative number always comes from the
-// quote_shop_order/place_shop_order server functions, which apply the identical fallback.
-export function lineWeightKg(i: CartLine): number {
-  if (i.purchaseType === "business" && i.packWeightKg && i.packQty) {
-    return i.packWeightKg * (i.quantity / i.packQty);
-  }
-  return i.weightKg * i.quantity;
 }
 
 // ---- Server-side cart (logged-in users) -------------------------------------------------
@@ -143,12 +130,10 @@ interface CartCtx {
   items: CartLine[];
   count: number;
   subtotalCNY: number;
-  totalWeightKg: number;
   selected: Record<string, boolean>;
   selectedItems: CartLine[];
   selectedCount: number;
   selectedSubtotalCNY: number;
-  selectedWeightKg: number;
   toggleSelect: (slug: string, variantId?: string) => void;
   setAllSelected: (v: boolean) => void;
   isSelected: (slug: string, variantId?: string) => boolean;
@@ -317,11 +302,9 @@ export function CartProvider({ children }: { children: ReactNode }) {
           nameEn: p.name.en,
           image: p.image,
           priceCNY: variant?.priceCNY ?? p.priceCNY,
-          weightKg: variant?.weightKg ?? p.weightKg,
           purchaseType: "personal",
           moq: 1,
           packQty: variant?.packQty ?? p.packQty,
-          packWeightKg: variant?.packWeightKg ?? p.packWeightKg,
           availableRouteCodes: p.availableRouteCodes ?? [],
           personalRouteCodes: p.personalRouteCodes ?? [],
           businessRouteCodes: p.businessRouteCodes ?? [],
@@ -391,12 +374,10 @@ export function CartProvider({ children }: { children: ReactNode }) {
     return s ? serverLineTotal(s) : i.priceCNY * i.quantity;
   };
   const subtotalCNY = items.reduce((s, i) => s + lineSubtotal(i), 0);
-  const totalWeightKg = items.reduce((w, i) => w + lineWeightKg(i), 0);
 
   const selectedItems = useMemo(() => items.filter((i) => isSelected(i.slug, i.variantId)), [items, selected]);
   const selectedCount = selectedItems.reduce((n, i) => n + i.quantity, 0);
   const selectedSubtotalCNY = selectedItems.reduce((s, i) => s + lineSubtotal(i), 0);
-  const selectedWeightKg = selectedItems.reduce((w, i) => w + lineWeightKg(i), 0);
 
   return (
     <Ctx.Provider
@@ -404,12 +385,10 @@ export function CartProvider({ children }: { children: ReactNode }) {
         items,
         count,
         subtotalCNY,
-        totalWeightKg,
         selected,
         selectedItems,
         selectedCount,
         selectedSubtotalCNY,
-        selectedWeightKg,
         toggleSelect,
         setAllSelected,
         isSelected,

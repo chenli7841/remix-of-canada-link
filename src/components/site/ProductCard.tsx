@@ -50,7 +50,9 @@ export function ProductCard({ p }: { p: Product }) {
             <div className="text-[10px] uppercase tracking-wider text-ink-soft">{t("product.from")}</div>
             <div className="font-display text-lg font-bold text-brand-gradient">{formatPrice(p.priceCNY)}</div>
           </div>
-          <span className="text-xs text-ink-soft">{p.weightKg}kg</span>
+          {p.weightKg != null && p.weightKg > 0 && (
+            <span className="text-xs text-ink-soft">{p.weightKg} kg</span>
+          )}
         </div>
       </div>
     </Link>
