@@ -1,3 +1,5 @@
+import { productImageAssets } from "./product-image-assets.ts";
+
 const IMAGE_HOSTS = new Set(["images.frxs.com", "images.erp2.frxs.com"]);
 
 /** Only public supplier product images may use our cache; never signed/user URLs. */
@@ -16,5 +18,5 @@ export function supplierImageUrl(src: string): string | null {
 
 export function cachedProductImage(src: string): string {
   const source = supplierImageUrl(src);
-  return source ? `/api/public/product-image?src=${encodeURIComponent(source)}` : src;
+  return (source && productImageAssets[source]) || src;
 }
