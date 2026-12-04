@@ -1,3 +1,4 @@
+import { ProductImage } from "@/components/site/ProductImage";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useApp } from "@/lib/i18n";
 import { useCart } from "@/lib/cart";
@@ -5,7 +6,7 @@ import type { Product } from "@/lib/mock-data";
 import { ShoppingCart } from "lucide-react";
 import { toast } from "sonner";
 
-export function ProductCard({ p }: { p: Product }) {
+export function ProductCard({ p, eager = false, priority = false }: { p: Product; eager?: boolean; priority?: boolean }) {
   const { lang, formatPrice, t } = useApp();
   const { add } = useCart();
   const navigate = useNavigate();
@@ -24,7 +25,7 @@ export function ProductCard({ p }: { p: Product }) {
     >
       <div className="relative grid aspect-square place-items-center overflow-hidden bg-gradient-to-br from-accent to-surface text-7xl">
         {/^https?:\/\//.test(p.image) ? (
-          <img src={p.image} alt={p.name[lang]} loading="lazy" className="h-full w-full object-cover" />
+          <ProductImage src={p.image} alt={p.name[lang]} loading={eager ? "eager" : "lazy"} fetchPriority={priority ? "high" : "auto"} decoding="async" width={400} height={400} className="h-full w-full object-cover" />
         ) : (
           <span>{p.image}</span>
         )}

@@ -1,3 +1,4 @@
+import { ProductImage } from "@/components/site/ProductImage";
 import { createFileRoute, Link, notFound } from "@tanstack/react-router";
 import { queryOptions, useSuspenseQuery } from "@tanstack/react-query";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
@@ -267,7 +268,7 @@ function ProductDetail() {
                 className="block aspect-square h-full w-full cursor-zoom-in"
                 title={lang === "zh" ? "点击放大" : "Click to enlarge"}
               >
-                <img src={displayImg} alt={product.name[lang]} className="h-full w-full object-cover" />
+                <ProductImage src={displayImg} alt={product.name[lang]} loading="eager" fetchPriority="high" decoding="async" className="h-full w-full object-cover" />
               </button>
             ) : (
               <div className="grid aspect-square place-items-center text-[12rem]">{product.image}</div>
@@ -281,7 +282,7 @@ function ProductDetail() {
                   onClick={() => setActiveImg(i)}
                   className={`aspect-square overflow-hidden rounded-lg border-2 transition ${i === activeImg ? "border-brand" : "border-border hover:border-ink-soft"}`}
                 >
-                  <img src={url} alt="" className="h-full w-full object-cover" />
+                  <ProductImage src={url} alt="" loading="lazy" decoding="async" className="h-full w-full object-cover" />
                 </button>
               ))}
             </div>
@@ -487,7 +488,7 @@ function ProductDetail() {
                     className="cursor-zoom-in overflow-hidden rounded-2xl border border-border bg-surface"
                     title={lang === "zh" ? "点击放大" : "Click to enlarge"}
                   >
-                    <img src={b.url} alt="" className="aspect-[3/4] w-full object-contain" />
+                    <ProductImage src={b.url} alt="" loading="lazy" decoding="async" className="aspect-[3/4] w-full object-contain" />
                   </button>
                 );
               if (b.type === "video" && b.url)
@@ -496,6 +497,7 @@ function ProductDetail() {
                     key={i}
                     src={b.url}
                     controls
+                    preload="none"
                     className="col-span-full w-full rounded-2xl border border-border bg-black"
                   />
                 );
@@ -545,8 +547,10 @@ function ProductDetail() {
               >
                 <div className="aspect-square overflow-hidden bg-accent">
                   {r.cover_url && (
-                    <img
+                    <ProductImage
                       src={r.cover_url}
+                      loading="lazy"
+                      decoding="async"
                       alt={r.name}
                       className="h-full w-full object-cover transition group-hover:scale-105"
                     />

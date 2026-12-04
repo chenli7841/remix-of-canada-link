@@ -10,10 +10,12 @@ import { ArrowRight, Package, ShieldCheck, Plane, Ship, Truck, Warehouse } from 
 const homeProductsQO = queryOptions({
   queryKey: ["public", "products", "home-featured"],
   queryFn: () => listPublicProducts({ data: { limit: 12, featuredOnly: true } }),
+  staleTime: 60_000,
 });
 const homeCatsQO = queryOptions({
   queryKey: ["public", "categories"],
   queryFn: () => listPublicCategories(),
+  staleTime: 60_000,
 });
 
 export const Route = createFileRoute("/")({
@@ -38,8 +40,10 @@ export const Route = createFileRoute("/")({
     };
   },
   loader: ({ context }) => {
-    context.queryClient.ensureQueryData(homeProductsQO);
-    context.queryClient.ensureQueryData(homeCatsQO);
+    return Promise.all([
+      context.queryClient.ensureQueryData(homeProductsQO),
+      context.queryClient.ensureQueryData(homeCatsQO),
+    ]);
   },
   errorComponent: ({ error }) => <div className="p-10 text-center text-destructive">{error instanceof Error ? error.message : String(error)}</div>,
   notFoundComponent: () => <div className="p-10 text-center">Not found</div>,
@@ -120,6 +124,9 @@ function Home() {
             <div className="absolute -inset-4 rounded-3xl bg-brand-gradient opacity-30 blur-3xl" aria-hidden />
             <img
               src={heroImg}
+              fetchPriority="high"
+              loading="eager"
+              decoding="async"
               width={1536}
               height={1024}
               alt="China to Canada international logistics network"

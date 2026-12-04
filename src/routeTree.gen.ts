@@ -100,6 +100,7 @@ import { Route as ApiPublicAiOrderBillingRouteImport } from './routes/api/public
 import { Route as ApiPublicAiResolveWechatCustomerRouteImport } from './routes/api/public/ai-resolve-wechat-customer'
 import { Route as ApiPublicAiTrackRouteImport } from './routes/api/public/ai-track'
 import { Route as ApiPublicAiWarehouseScanRouteImport } from './routes/api/public/ai-warehouse-scan'
+import { Route as ApiPublicProductImageRouteImport } from './routes/api/public/product-image'
 import { Route as AdminShopCartsIndexRouteImport } from './routes/admin/shop.carts.index'
 import { Route as AdminShopCartsCartIdRouteImport } from './routes/admin/shop.carts.$cartId'
 import { Route as AdminShopOrdersIndexRouteImport } from './routes/admin/shop.orders.index'
@@ -592,6 +593,11 @@ const ApiPublicAiWarehouseScanRoute =
     path: '/api/public/ai-warehouse-scan',
     getParentRoute: () => rootRouteImport,
   } as any)
+const ApiPublicProductImageRoute = ApiPublicProductImageRouteImport.update({
+  id: '/api/public/product-image',
+  path: '/api/public/product-image',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const AdminShopCartsIndexRoute = AdminShopCartsIndexRouteImport.update({
   id: '/shop/carts/',
   path: '/shop/carts/',
@@ -794,6 +800,7 @@ export interface FileRoutesByFullPath {
   '/api/public/ai-resolve-wechat-customer': typeof ApiPublicAiResolveWechatCustomerRoute
   '/api/public/ai-track': typeof ApiPublicAiTrackRoute
   '/api/public/ai-warehouse-scan': typeof ApiPublicAiWarehouseScanRoute
+  '/api/public/product-image': typeof ApiPublicProductImageRoute
   '/forwarding/': typeof AuthenticatedForwardingIndexRoute
   '/admin/batches/': typeof AdminBatchesIndexRoute
   '/admin/cartons/': typeof AdminCartonsIndexRoute
@@ -906,6 +913,7 @@ export interface FileRoutesByTo {
   '/api/public/ai-resolve-wechat-customer': typeof ApiPublicAiResolveWechatCustomerRoute
   '/api/public/ai-track': typeof ApiPublicAiTrackRoute
   '/api/public/ai-warehouse-scan': typeof ApiPublicAiWarehouseScanRoute
+  '/api/public/product-image': typeof ApiPublicProductImageRoute
   '/forwarding': typeof AuthenticatedForwardingIndexRoute
   '/admin/batches': typeof AdminBatchesIndexRoute
   '/admin/cartons': typeof AdminCartonsIndexRoute
@@ -1022,6 +1030,7 @@ export interface FileRoutesById {
   '/api/public/ai-resolve-wechat-customer': typeof ApiPublicAiResolveWechatCustomerRoute
   '/api/public/ai-track': typeof ApiPublicAiTrackRoute
   '/api/public/ai-warehouse-scan': typeof ApiPublicAiWarehouseScanRoute
+  '/api/public/product-image': typeof ApiPublicProductImageRoute
   '/_authenticated/forwarding/': typeof AuthenticatedForwardingIndexRoute
   '/admin/batches/': typeof AdminBatchesIndexRoute
   '/admin/cartons/': typeof AdminCartonsIndexRoute
@@ -1138,6 +1147,7 @@ export interface FileRouteTypes {
     | '/api/public/ai-resolve-wechat-customer'
     | '/api/public/ai-track'
     | '/api/public/ai-warehouse-scan'
+    | '/api/public/product-image'
     | '/forwarding/'
     | '/admin/batches/'
     | '/admin/cartons/'
@@ -1250,6 +1260,7 @@ export interface FileRouteTypes {
     | '/api/public/ai-resolve-wechat-customer'
     | '/api/public/ai-track'
     | '/api/public/ai-warehouse-scan'
+    | '/api/public/product-image'
     | '/forwarding'
     | '/admin/batches'
     | '/admin/cartons'
@@ -1365,6 +1376,7 @@ export interface FileRouteTypes {
     | '/api/public/ai-resolve-wechat-customer'
     | '/api/public/ai-track'
     | '/api/public/ai-warehouse-scan'
+    | '/api/public/product-image'
     | '/_authenticated/forwarding/'
     | '/admin/batches/'
     | '/admin/cartons/'
@@ -1432,6 +1444,7 @@ export interface RootRouteChildren {
   ApiPublicAiResolveWechatCustomerRoute: typeof ApiPublicAiResolveWechatCustomerRoute
   ApiPublicAiTrackRoute: typeof ApiPublicAiTrackRoute
   ApiPublicAiWarehouseScanRoute: typeof ApiPublicAiWarehouseScanRoute
+  ApiPublicProductImageRoute: typeof ApiPublicProductImageRoute
   ApiPartnersV1OrdersRoute: typeof ApiPartnersV1OrdersRouteWithChildren
   ApiPartnersV1RoutesRoute: typeof ApiPartnersV1RoutesRouteWithChildren
   ApiPublicHooksMarkOverdueRoute: typeof ApiPublicHooksMarkOverdueRoute
@@ -2086,6 +2099,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiPublicAiWarehouseScanRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/public/product-image': {
+      id: '/api/public/product-image'
+      path: '/api/public/product-image'
+      fullPath: '/api/public/product-image'
+      preLoaderRoute: typeof ApiPublicProductImageRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/admin/shop/carts/': {
       id: '/admin/shop/carts/'
       path: '/shop/carts'
@@ -2465,6 +2485,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiPublicAiResolveWechatCustomerRoute: ApiPublicAiResolveWechatCustomerRoute,
   ApiPublicAiTrackRoute: ApiPublicAiTrackRoute,
   ApiPublicAiWarehouseScanRoute: ApiPublicAiWarehouseScanRoute,
+  ApiPublicProductImageRoute: ApiPublicProductImageRoute,
   ApiPartnersV1OrdersRoute: ApiPartnersV1OrdersRouteWithChildren,
   ApiPartnersV1RoutesRoute: ApiPartnersV1RoutesRouteWithChildren,
   ApiPublicHooksMarkOverdueRoute: ApiPublicHooksMarkOverdueRoute,

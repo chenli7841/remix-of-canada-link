@@ -12,10 +12,22 @@ import { categoryPath } from "@/lib/shop-category-tree";
 const catsQO = queryOptions({
   queryKey: ["public", "categories"],
   queryFn: () => listPublicCategories(),
+  staleTime: 60_000,
+});
+
+const pageSize = 48;
+const productsQO = (category?: string, q = "", page = 1) => queryOptions({
+  queryKey: ["public", "products", category, q, page],
+  queryFn: () => listPublicProducts({ data: { category, q: q.trim() || undefined, limit: pageSize, page } }),
+  staleTime: 60_000,
 });
 
 export const Route = createFileRoute("/products/")({
   head: () => ({
+    links: [
+      { rel: "preconnect", href: "https://images.frxs.com" },
+      { rel: "preconnect", href: "https://images.erp2.frxs.com" },
+    ],
     meta: [
       { title: "商品 / Shop — SinoCargo" },
       { name: "description", content: "Browse curated China-sourced products shipped to Canada — personal retail and business wholesale (MOQ, OEM)." },
@@ -24,7 +36,10 @@ export const Route = createFileRoute("/products/")({
     ],
   }),
   loader: ({ context }) => {
-    return context.queryClient.ensureQueryData(catsQO);
+    return Promise.all([
+      context.queryClient.ensureQueryData(catsQO),
+      context.queryClient.ensureQueryData(productsQO()),
+    ]);
   },
   errorComponent: ({ error }) => <div className="p-10 text-center text-destructive">{error instanceof Error ? error.message : String(error)}</div>,
   notFoundComponent: () => <div className="p-10 text-center">Not found</div>,
@@ -44,11 +59,7 @@ function ProductsPage() {
   const [q, setQ] = useState("");
   const path = categoryPath(catData.items, catId);
   const category = path.at(-1)?.slug;
-  const pageSize = 48;
-  const prodQ = useQuery({
-    queryKey: ["public", "products", category, q, page],
-    queryFn: () => listPublicProducts({ data: { category, q: q.trim() || undefined, limit: pageSize, page } }),
-  });
+  const prodQ = useQuery(productsQO(category, q, page));
   const products = useMemo(() => (prodQ.data?.items ?? []).map(adaptProduct), [prodQ.data]);
   const totalPages = Math.max(1, Math.ceil((prodQ.data?.total ?? 0) / pageSize));
   const chooseCategory = (id: string) => { setCatId(id); setPage(1); };
@@ -139,7 +150,7 @@ function ProductsPage() {
         </div>
       ) : (
         <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4">
-          {list.map((p) => <ProductCard key={p.slug} p={p} />)}
+          {list.map((p, i) => <ProductCard key={p.slug} p={p} eager={i < 4} priority={i === 0} />)}
         </div>
       )}
       {totalPages > 1 && <div className="mt-6 flex items-center justify-center gap-3 text-sm">
