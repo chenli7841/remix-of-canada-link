@@ -78,7 +78,7 @@ function ProductsPage() {
         <p className="mt-2 text-ink-soft">{lang === "zh" ? "源头直采 · 中国发货 · 集运到加" : "Source direct · Ship from China · Consolidate to Canada"}</p>
       </header>
 
-      <div className="mb-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+      <div className="mb-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         {modes.map((m) => {
           const active = mode === m.key;
           return (

@@ -47,7 +47,7 @@ export function ProductCard({ p, eager = false, priority = false }: { p: Product
       <div className="flex flex-1 flex-col gap-2 p-4">
         {(orderUnit || p.saleMode === "single" || p.saleMode === "pack") && (
           <span className="self-start rounded-md bg-accent px-2 py-1 text-xs font-bold text-foreground">
-            {p.saleMode === "single" ? (lang === "zh" ? "单件零售" : "Single item") : p.saleMode === "pack" ? (lang === "zh" ? "整包装销售" : "Full pack") : null}
+            {p.saleMode === "single" ? (lang === "zh" ? "个人采购" : "Personal purchasing") : p.saleMode === "pack" ? (lang === "zh" ? "商业采购" : "Business purchasing") : null}
             {orderUnit && (lang === "zh" ? `${p.saleMode === "single" || p.saleMode === "pack" ? " · " : ""}按${orderUnit.zh}销售 · 1${orderUnit.zh}起订` : `${p.saleMode === "single" || p.saleMode === "pack" ? " · " : ""}Sold per ${orderUnit.en} · Min 1`)}
             {p.unitsPerOrderPack != null && p.unitsPerOrderPack > 1 && (lang === "zh" ? ` · 内含${p.unitsPerOrderPack}${p.orderPackInnerUnit || "件"}` : ` · ${p.unitsPerOrderPack} units inside`)}
           </span>
