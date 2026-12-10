@@ -5,8 +5,13 @@ import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { requireDriver } from "./driver.functions";
 import { loadDeliveryGroups } from "./delivery-queue.functions";
+import { readBatchRowsByIds } from "./batch-waybills.server";
 import { computeDeliveryRoute } from "./delivery-route.functions";
 import { optimizeDriverStops, pendingRouteStops } from './driver-route-planner';
+function routeCustomerCodes(trips: any[]): string[] {
+  return [...new Set<string>(trips.flatMap(t => (t.route?.plans || []).flatMap((p: any) =>
+    (p.stops || []).flatMap((s: any) => (s.customers || []).map((c: any) => c.customer_code)))).filter(Boolean))];
+}
 const tripInput = z.object({ tripId: z.string().uuid() });
 export const saveDriverTripNote = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
@@ -107,10 +112,19 @@ export const listDriverTrips = createServerFn({ method: "GET" })
       trips.push(...r.data);
       if (r.data.length < 200) break;
     }
-    const currentGroups = (await loadDeliveryGroups("")).groups;
-    return Promise.all(
-      trips.map(async (t) => {
-        const rows = await units(admin, t.id);
+    const currentGroups = (await loadDeliveryGroups("", undefined, routeCustomerCodes(trips))).groups;
+    // Read each loading manifest once, even when it has several delivery runs.
+    const summaryRows = await readBatchRowsByIds(admin, "driver_trip_items",
+      "id,trip_id,queue_id,unit:delivery_queue(status)", "trip_id",
+      trips.map(t => t.loading_trip_id || t.id));
+    const byTrip = new Map<string, any[]>();
+    for (const row of summaryRows) {
+      const rows = byTrip.get(row.trip_id) || [];
+      rows.push(row); byTrip.set(row.trip_id, rows);
+    }
+    return trips.map((t) => {
+        const allowed = t.loading_trip_id ? new Set(t.delivery_unit_ids || []) : null;
+        const rows = (byTrip.get(t.loading_trip_id || t.id) || []).filter(r => !allowed || allowed.has(r.queue_id));
         return {
           ...t,
           route: resolveDriverRouteAddresses(t.route, currentGroups),
@@ -118,8 +132,7 @@ export const listDriverTrips = createServerFn({ method: "GET" })
           completed: rows.filter((x) => x.unit?.status === "dispatched").length,
           dispatched_ids: rows.filter((x) => x.unit?.status === "dispatched").map((x) => x.queue_id),
         };
-      }),
-    );
+      });
   });
 // The foreign key on driver_trip_items also blocks deletion if a concurrent scan adds a unit.
 export const deleteEmptyDriverTrip = createServerFn({ method: "POST" })
@@ -171,7 +184,7 @@ export const getDriverTrip = createServerFn({ method: "GET" })
     const admin = await db(context);
     const trip = await owned(admin, context.userId, data.tripId);
     const {attachLoadingAddresses} = await import("./loading-addresses.server");
-    return { ...trip, route: resolveDriverRouteAddresses(trip.route, (await loadDeliveryGroups("")).groups), items: await attachLoadingAddresses(await units(admin, trip.id)) };
+    return { ...trip, route: resolveDriverRouteAddresses(trip.route, (await loadDeliveryGroups("", undefined, routeCustomerCodes([trip]))).groups), items: await attachLoadingAddresses(await units(admin, trip.id)) };
   });
 export const scanDriverTrip = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
@@ -303,7 +316,7 @@ export const loadDriverRouteMaps = createServerFn({ method: "GET" })
     const t = await owned(admin, context.userId, data.tripId);
     if (!t.route || t.route_revision !== t.revision)
       throw new Error("上车清单已变化，请重新生成线路");
-    const currentRoute = resolveDriverRouteAddresses(t.route, (await loadDeliveryGroups("")).groups);
+    const currentRoute = resolveDriverRouteAddresses(t.route, (await loadDeliveryGroups("", undefined, routeCustomerCodes([t]))).groups);
     const maps = [];
     for (const plan of currentRoute.plans) {
       const r = await computeDeliveryRoute(
@@ -329,7 +342,7 @@ export const replanDriverTrip = createServerFn({method:'POST'}).middleware([requ
     if(!trip.route?.plans?.length) throw new Error('请先生成派送线路');
     const rows=await units(admin,trip.id);
     const ids=rows.filter(r=>r.unit?.status==='pending').map(r=>r.queue_id);
-    const current=resolveDriverRouteAddresses(trip.route,(await loadDeliveryGroups('')).groups);
+    const current=resolveDriverRouteAddresses(trip.route,(await loadDeliveryGroups('', undefined, routeCustomerCodes([trip]))).groups);
     const stops=pendingRouteStops(current,new Set<string>(ids));
     const planned=await optimizeDriverStops(stops,current.origin||current.plans[0]?.origin,input=>computeDeliveryRoute(input,context));
     const saved=await admin.rpc('save_replanned_driver_route',{_actor:context.userId,_trip:trip.id,_revision:trip.revision,_ids:ids,_route:planned.route});

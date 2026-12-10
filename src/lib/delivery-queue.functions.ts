@@ -398,11 +398,12 @@ export const listDeliveryByCustomer = createServerFn({ method: "GET" })
   });
 
 // Server-only caller must authorize before invoking this shared read model.
-export async function loadDeliveryGroups(status: string, customerCode?: string) {
+export async function loadDeliveryGroups(status: string, customerCode?: string, customerCodes?: string[]) {
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
     const fx = await getFxCadPerCny(supabaseAdmin);
 
-    const rows = await readDeliveryRows(supabaseAdmin, 'delivery_queue', '*', customerCode ? 'customer_code' : undefined, customerCode ? [customerCode] : undefined, status);
+    const codes = customerCode ? [customerCode] : customerCodes;
+    const rows = await readDeliveryRows(supabaseAdmin, 'delivery_queue', '*', codes ? 'customer_code' : undefined, codes, status);
     const unresolvedCodes = [...new Set(rows.filter(r=>!r.customer_user_id && r.customer_code).map(r=>r.customer_code))];
     const profilesByCode = await readDeliveryRows(supabaseAdmin, 'profiles', 'id,customer_code', 'customer_code', unresolvedCodes);
     const userByCode = new Map(profilesByCode.map(p=>[p.customer_code,p.id]));

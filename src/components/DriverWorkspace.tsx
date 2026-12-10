@@ -45,7 +45,7 @@ export function DriverWorkspace() {
     replan = useServerFn(replanDriverTrip),
     readMaps = useServerFn(loadDriverRouteMaps),
     originsFn = useServerFn(listDriverOrigins);
-  const trips = useQuery({ queryKey: ["driver-trips", driverId], queryFn: () => list(), refetchInterval: 15000 });
+
   const origins = useQuery({ queryKey: ["driver-origins"], queryFn: () => originsFn() });
   const [loadingSelected,setLoadingSelected] = useState<Set<string>>(new Set());
   const runRequest=useRef(crypto.randomUUID());
@@ -64,21 +64,24 @@ export function DriverWorkspace() {
     [error, setError] = useState(""),
     [message, setMessage] = useState(""),
     [deliveryCard, setDeliveryCard] = useState(false);
+  const trips = useQuery({ queryKey: ["driver-trips", driverId], queryFn: () => list(), staleTime: 60000, refetchInterval: page === "home" || page === "routes" ? 60000 : false, refetchOnWindowFocus: false });
   const lock = useRef(false),
     newId = useRef<string | null>(null);
   const detail = useQuery({
     queryKey: ["driver-trip", driverId, tripId],
     queryFn: () => read({ data: { tripId } }),
-    enabled: !!tripId,
-    refetchInterval: 15000,
+    enabled: !!tripId && (page === "customer" || page === "loading") && !deliveryCard,
+    refetchInterval: deliveryCard ? false : 60000,
+    staleTime: 30000, refetchOnWindowFocus: false,
   });
   const readCustomer = useServerFn(searchDriverDeliveries);
   const liveCustomer = useQuery({
     queryKey: ["driver-customer-live", driverId, customer?.customer_code],
     queryFn: () =>
       readCustomer({ data: { customerCode: customer.customer_code, includeCompleted: true } }),
-    enabled: page === "customer" && !!customer?.customer_code,
-    refetchInterval: 15000,
+    enabled: page === "customer" && !!customer?.customer_code && !deliveryCard,
+    refetchInterval: deliveryCard ? false : 60000,
+    staleTime: 60000, refetchOnWindowFocus: false,
   });
   const customerAddress = detail.data?.route?.plans?.flatMap((p: any) => p.stops.flatMap((s: any) => s.customers))
     .find((c: any) => c.customer_code === customer?.customer_code && c.ids?.some((id: string) => customer?.ids?.includes(id)))?.address ?? customer?.address;
@@ -663,7 +666,7 @@ export function DriverWorkspace() {
                     </p>
                     <p>{x.unit.code}</p>
                     {x.unit.kind === "waybill" && <p className="mt-1 text-sky-300">{tr("所属箱号")}：{x.carton_no || tr("未装箱")}</p>}
-                    <CargoPhotos kind={x.unit.kind} refId={x.unit.ref_id} />
+                    <CargoPhotos lazy kind={x.unit.kind} refId={x.unit.ref_id} />
                     <p className="mt-2 text-slate-200">{tr("体积重")}：{x.volumetric_weight_kg == null ? tr("未记录") : `${Number(x.volumetric_weight_kg.toFixed(3))} kg`}</p>
                     <p className="mt-2 text-amber-200">
                       {tr("结算备注：")}
@@ -744,6 +747,7 @@ function CustomerTools({
   const q = useQuery({
     queryKey: ["driver-customer-live", user?.id, customer.customer_code],
     queryFn: () => read({ data: { customerCode: customer.customer_code, includeCompleted: true } }),
+    staleTime: 60000, refetchOnWindowFocus: false,
   });
   const [busy, setBusy] = useState(false),
     [error, setError] = useState("");
@@ -804,11 +808,11 @@ function CustomerTools({
             {units.filter(x => x.unit.source_batch_id === g.batch_id).map(x => (
               <div key={x.queue_id} className="my-3 rounded-xl border border-white/10 p-3">
                 <p className="font-semibold">{x.unit.code}</p>
-                <CargoPhotos kind={x.unit.kind} refId={x.unit.ref_id} canUpload disabled={busy} onUploadingChange={value=>setUploadCount(n=>Math.max(0,n+(value?1:-1)))} />
+                <CargoPhotos lazy kind={x.unit.kind} refId={x.unit.ref_id} canUpload disabled={busy} onUploadingChange={value=>setUploadCount(n=>Math.max(0,n+(value?1:-1)))} />
               </div>
             ))}
             <p className="text-xs text-slate-400">{tr('历史客户批次照片（未关联具体包裹）')}</p>
-            <DeliveryBatchPhotos {...scope} />
+            <DeliveryBatchPhotos lazy {...scope} />
           </section>
         );
       })}

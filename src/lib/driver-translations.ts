@@ -1,4 +1,6 @@
 export const driverEnglish: Record<string, string> = {
+  "查看 / 上传货物照片": "View / upload cargo photos",
+  "查看货物照片": "View cargo photos",
   "正在保存备注…": "Saving notes…",
   "正在提交派送，请勿重复操作…": "Submitting delivery. Please do not submit again…",
   "照片上传中…": "Uploading photos…",

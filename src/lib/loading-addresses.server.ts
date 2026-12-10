@@ -16,7 +16,7 @@ export async function attachLoadingAddresses(items:any[]) {
  const statuses=[...new Set<string>(items.map(x=>x.unit?.status).filter(Boolean))];
  const byId=new Map<string,any>();
  for(const status of statuses){
-  const result=await loadDeliveryGroups(status);
+  const result=await loadDeliveryGroups(status, undefined, items.some(x=>x.unit && !x.unit.customer_code) ? undefined : [...new Set<string>(items.map(x=>x.unit?.customer_code).filter(Boolean))]);
   for(const group of result.groups)for(const id of group.ids)byId.set(id,group);
  }
  return items.map(item=>{
