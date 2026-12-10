@@ -3,7 +3,7 @@ import {CargoPhotos} from '@/components/CargoPhotos';
 import {driverRouteMapKey, driverStopProgress, pendingCustomerNeighbors} from "@/lib/driver-route-addresses";
 import { LoadingUnitList } from "@/components/LoadingUnitList";
 import { driverTripPrintHtml } from "@/lib/driver-trip-print";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import {
@@ -694,7 +694,7 @@ export function DriverWorkspace() {
               <CustomerTools key={tripId + ':' + customer.customer_code} tripId={tripId} customer={customer} units={customerUnits} onMessage={setMessage} selectedCount={selected.size} onClose={() => setDeliveryCard(false)} onComplete={async () => {
                 await dispatch({ data: { tripId, ids: [...selected] } });
                 setSelected(new Set()); setDeliveryCard(false);
-                setMessage(tr("已完成派送，可继续补传照片")); await refresh();
+                setMessage(tr("已完成派送，可继续补传照片")); void refresh();
               }} />
             </div>
           </div>}
@@ -749,15 +749,30 @@ function CustomerTools({
     [error, setError] = useState("");
   const [notes, setNotes] = useState<Record<string, string>>({});
   const [uploadCount,setUploadCount]=useState(0);
+  const [phase, setPhase] = useState("");
+  const [slow, setSlow] = useState(false);
+  useEffect(() => {
+    setSlow(false);
+    if (!busy) return;
+    const timer = window.setTimeout(() => setSlow(true), 15000);
+    return () => window.clearTimeout(timer);
+  }, [busy, phase]);
   const saving = useRef(false);
   const finish = async (complete: boolean) => {
     if (saving.current || busy || uploadCount>0) return;
     if (complete && !window.confirm(tr("确认派送 {0} 个单位？运单将完成，并记录已派送及晚30秒的已完成轨迹。", selectedCount))) return;
     saving.current = true; setBusy(true); setError("");
     try {
+      setPhase(tr("正在保存备注…"));
       for (const [batchId, note] of Object.entries(notes)) await act({ data: { tripId, customerCode: customer.customer_code, batchId, note } });
-      await q.refetch();
-      if (complete) await onComplete(); else onMessage(tr("备注已保存"));
+      // A read-only fee refresh must never gate the delivery mutation.
+      if (complete) {
+        setPhase(tr("正在提交派送，请勿重复操作…"));
+        await onComplete();
+      } else {
+        onMessage(tr("备注已保存"));
+        void q.refetch();
+      }
     } catch (e: any) { setError(e.message || tr("操作失败")); }
     finally { saving.current = false; setBusy(false); }
   };
@@ -801,17 +816,15 @@ function CustomerTools({
         <h3 className="mb-2 font-bold">{tr("收款")}</h3>
         <div className="flex flex-wrap gap-2"><button disabled className={btn}>{tr("收款充值 · 待配置")}</button><button disabled className={btn}>{tr("收款付费 · 待配置")}</button></div>
       </section>
-      <div className="sticky bottom-0 flex flex-wrap gap-2 border-t border-white/10 bg-slate-900 py-3">
+      <div className="sticky bottom-0 flex flex-wrap gap-2 border-t border-white/10 bg-slate-900 py-3 pb-[max(12px,env(safe-area-inset-bottom))]">
         <button disabled={busy} className={btn} onClick={onClose}>{tr("关闭")}</button>
         <button disabled={busy || uploadCount>0 || !Object.keys(notes).length} className={btn} onClick={() => void finish(false)}>{tr("保存备注")}</button>
-        <button disabled={busy || !selectedCount} className="min-h-12 flex-1 rounded-xl bg-orange-500 px-4 py-3 text-lg font-bold text-white hover:bg-orange-400 disabled:opacity-40" onClick={() => void finish(true)}>{tr("完成派送（{0}）", selectedCount)}</button>
+        <button type="button" disabled={busy || uploadCount > 0 || !selectedCount} className="min-h-12 flex-1 rounded-xl bg-orange-500 px-4 py-3 text-lg font-bold text-white hover:bg-orange-400 disabled:opacity-40" onClick={() => void finish(true)}>{busy ? tr("正在保存…") : uploadCount > 0 ? tr("照片上传中…") : tr("完成派送（{0}）", selectedCount)}</button>
+        {uploadCount > 0 && <p role="status" className="w-full text-amber-300">{tr("照片正在上传，请等待上传完成后确认派送。")}</p>}
+        {busy && <p role="status" className="w-full text-blue-300">{phase}</p>}
+        {slow && busy && <p role="status" className="w-full text-amber-300">{tr("请求等待较久，尚未收到结果，请勿重复提交。若网络中断，请重新打开清单核实派送状态。")}</p>}
+        {error && <p role="alert" className="w-full text-rose-300">{tr(error)}</p>}
       </div>
-      {busy && <p role="status">{tr("正在保存…")}</p>}
-      {error && (
-        <p role="alert" className="text-rose-300">
-          {tr(error)}
-        </p>
-      )}
       {q.isError && (
         <p className="text-amber-300">{tr("实时费用暂未读取，当前显示生成派送单时的资料。")}</p>
       )}

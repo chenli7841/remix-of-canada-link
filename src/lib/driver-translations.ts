@@ -1,4 +1,9 @@
 export const driverEnglish: Record<string, string> = {
+  "正在保存备注…": "Saving notes…",
+  "正在提交派送，请勿重复操作…": "Submitting delivery. Please do not submit again…",
+  "照片上传中…": "Uploading photos…",
+  "照片正在上传，请等待上传完成后确认派送。": "Photos are uploading. Wait for them to finish before confirming delivery.",
+  "请求等待较久，尚未收到结果，请勿重复提交。若网络中断，请重新打开清单核实派送状态。": "The request is taking longer than expected and no result has arrived. Do not submit again. If disconnected, reopen the manifest to verify delivery status.",
   "上一个": "Previous",
   "下一个": "Next",
   "没有未派送客户": "No pending customer",
