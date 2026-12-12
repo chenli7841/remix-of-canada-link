@@ -122,7 +122,16 @@ async function invoke(request: Request) {
   ] });
   const customer = await resolveCustomer(admin, body, request);
   if (!customer.found || !customer.user_id || !customer.customer_code) {
-    return json({ ok: false, result_code: customer.result_code, message: customer.message });
+    return json({
+      ok: false,
+      result_code: customer.result_code,
+      message: customer.message,
+      package: {
+        found: false,
+        result_code: customer.result_code,
+        message: customer.message,
+      },
+    });
   }
   if (action === "get_customer_context") return json({ ok: true, result_code: "customer_resolved", customer: { customer_code: customer.customer_code, display_name: customer.customer_display_name, verified: customer.verified } });
   if (action === "list_my_addresses") {
