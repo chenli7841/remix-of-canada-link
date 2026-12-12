@@ -69,7 +69,8 @@
 
 ## 企业微信插件配置
 
-- URL：`https://shopper.epluscanada.com/api/public/wecom-customer-tools`
+- 企业微信插件 URL（国内中转）：`https://wecom.epluscanada-cn.com/v1/wecom/customer-tools`
+- 主系统上游 URL：`https://shopper.epluscanada.com/api/public/wecom-customer-tools`
 - Method：`POST`
 - Authentication：Service token
 - Header name：`X-EPLUS-WECOM-TOKEN`

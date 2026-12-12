@@ -1,4 +1,5 @@
 import Fastify from "fastify";
+import { timingSafeEqual } from "node:crypto";
 import { loadConfig } from "./config.js";
 import { createShopperAuth } from "./security/auth.js";
 import { IdempotencyStore } from "./idempotency-store.js";
@@ -20,6 +21,21 @@ type BuildServerOptions = {
 function requiredString(value: unknown, name: string): string {
   if (typeof value !== "string" || !value.trim()) throw new Error(`${name}_required`);
   return value.trim();
+}
+
+function constantTimeEqual(left: string, right: string): boolean {
+  const a = Buffer.from(left);
+  const b = Buffer.from(right);
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+
+function firstHeader(headers: Record<string, unknown>, names: string[]): string {
+  for (const name of names) {
+    const value = headers[name];
+    if (typeof value === "string" && value.trim()) return value.trim();
+    if (Array.isArray(value) && typeof value[0] === "string" && value[0].trim()) return value[0].trim();
+  }
+  return "";
 }
 
 export function buildServer(options?: BuildServerOptions) {
@@ -131,6 +147,48 @@ export function buildServer(options?: BuildServerOptions) {
   app.post("/v1/wecom/test", { preHandler: shopperAuth }, async () => {
     await getWecomClient().testConnection();
     return { ok: true, connected: true };
+  });
+
+  app.post("/v1/wecom/customer-tools", async (request, reply) => {
+    const gatewayToken = process.env.WECOM_AI_SERVICE_TOKEN ?? "";
+    const supplied = firstHeader(request.headers as Record<string, unknown>, ["x-eplus-wecom-token"])
+      || firstHeader(request.headers as Record<string, unknown>, ["authorization"]).replace(/^Bearer\s+/i, "");
+    if (!gatewayToken || !supplied || !constantTimeEqual(supplied, gatewayToken)) {
+      return reply.code(401).send({ ok: false, error: "invalid_auth_headers" });
+    }
+
+    const headers = request.headers as Record<string, unknown>;
+    const userid = firstHeader(headers, ["x-wecom-userid", "x-wework-userid", "x-wxwork-userid", "x-userid", "userid"]);
+    const chatid = firstHeader(headers, ["x-wecom-chatid", "x-wework-chatid", "x-wxwork-chatid", "x-chatid", "chatid"]);
+    const body = request.body && typeof request.body === "object" ? { ...(request.body as Record<string, unknown>) } : {};
+    if (userid) body.external_userid = userid;
+    if (chatid) body.chat_id = chatid;
+
+    const upstream = process.env.WECOM_CUSTOMER_TOOLS_UPSTREAM
+      ?? "https://shopper.epluscanada.com/api/public/wecom-customer-tools";
+    const upstreamToken = process.env.WECOM_CUSTOMER_TOOLS_TOKEN ?? gatewayToken;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 15_000);
+    try {
+      const response = await fetch(upstream, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "x-eplus-wecom-token": upstreamToken,
+          ...(userid ? { "x-eplus-wecom-userid": userid } : {}),
+          ...(chatid ? { "x-eplus-wecom-chatid": chatid } : {}),
+        },
+        body: JSON.stringify(body),
+        signal: controller.signal,
+      });
+      const responseText = await response.text();
+      return reply.code(response.status).type(response.headers.get("content-type") ?? "application/json").send(responseText);
+    } catch (error) {
+      const timedOut = error instanceof Error && error.name === "AbortError";
+      return reply.code(502).send({ ok: false, error: timedOut ? "customer_tools_timeout" : "customer_tools_unavailable" });
+    } finally {
+      clearTimeout(timer);
+    }
   });
 
   app.post("/v1/wecom/groups/sync", { preHandler: shopperAuth }, async () => {

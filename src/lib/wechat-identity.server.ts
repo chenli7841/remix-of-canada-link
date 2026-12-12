@@ -114,6 +114,55 @@ export async function resolveWechatCustomer(admin: any, raw: WechatIdentity): Pr
       }
     }
   }
+
+  // API 插件在企业可信域名下提供当前提问者 userid，但不一定提供 chat_id。
+  // 利用已同步的群成员关系反查已审核的群绑定；同一外部联系人若落在多个不同
+  // 客户群中则拒绝自动解析，避免跨客户数据泄露。
+  if (!list.length && externalUserid) {
+    const { data: memberships } = await admin
+      .from("wecom_notify_group_members")
+      .select("chat_id")
+      .eq("external_userid", externalUserid);
+    const chatIds = [...new Set(((memberships ?? []) as any[]).map((r) => clean(r.chat_id)).filter(Boolean))] as string[];
+    if (chatIds.length) {
+      const { data: notifyBindings } = await admin
+        .from("wecom_notify_bindings")
+        .select("customer_code,chat_id")
+        .in("chat_id", chatIds);
+      const codes = [...new Set(((notifyBindings ?? []) as any[]).map((r) => clean(r.customer_code)).filter(Boolean))] as string[];
+      if (codes.length > 1) {
+        return {
+          ...base,
+          result_code: "ambiguous_customer",
+          message: `该企业微信身份出现在多个客户群（${codes.join("、")}），请人工客服确认`,
+        };
+      }
+      if (codes.length === 1) {
+        const { data: memberProfile } = await admin
+          .from("profiles")
+          .select("id,customer_code")
+          .eq("customer_code", codes[0])
+          .maybeSingle();
+        if (memberProfile?.id) {
+          const row = {
+            channel_type: "wecom_external_user",
+            external_userid: externalUserid,
+            customer_code: String(memberProfile.customer_code),
+            user_id: String(memberProfile.id),
+            binding_source: "verified_group_member",
+            verified: true,
+            status: "active",
+          };
+          const { data: created } = await admin
+            .from("wechat_identity_bindings")
+            .upsert(row, { onConflict: "external_userid" })
+            .select("id,channel_type,visitor_biz_id,external_userid,chat_id,customer_code,user_id,binding_source,verified,status")
+            .single();
+          if (created) list = [created];
+        }
+      }
+    }
+  }
   if (!list.length) {
     return {
       ...base,

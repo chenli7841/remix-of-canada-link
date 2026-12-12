@@ -39,11 +39,21 @@ async function verifyUpdate(token: string) {
   } catch { return null; }
 }
 
-async function resolveCustomer(admin: any, body: any) {
+function firstHeader(request: Request, names: string[]) {
+  for (const name of names) {
+    const value = request.headers.get(name)?.trim();
+    if (value) return value;
+  }
+  return "";
+}
+
+async function resolveCustomer(admin: any, body: any, request: Request) {
   const { resolveWechatCustomer } = await import("@/lib/wechat-identity.server");
+  const headerUserid = firstHeader(request, ["x-eplus-wecom-userid", "x-wecom-userid", "x-wework-userid", "x-wxwork-userid", "x-userid", "userid"]);
+  const headerChatId = firstHeader(request, ["x-eplus-wecom-chatid", "x-wecom-chatid", "x-wework-chatid", "x-wxwork-chatid", "x-chatid", "chatid"]);
   return resolveWechatCustomer(admin, {
-    chat_id: body.chat_id ?? body.open_chat_id,
-    external_userid: body.external_userid,
+    chat_id: headerChatId || body.chat_id || body.open_chat_id,
+    external_userid: headerUserid || body.external_userid,
     visitor_biz_id: body.visitor_biz_id,
     group_name: body.group_name,
   });
@@ -110,7 +120,7 @@ async function invoke(request: Request) {
     { action: "prepare_forwarding_update", required: ["tracking_number", "patch"], description: "生成运单修改前后对照和确认令牌" },
     { action: "confirm_forwarding_update", required: ["confirmation_token"], description: "客户明确确认后执行运单修改" },
   ] });
-  const customer = await resolveCustomer(admin, body);
+  const customer = await resolveCustomer(admin, body, request);
   if (!customer.found || !customer.user_id || !customer.customer_code) {
     return json({ ok: false, result_code: customer.result_code, message: customer.message });
   }
