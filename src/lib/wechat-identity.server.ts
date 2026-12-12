@@ -77,7 +77,43 @@ export async function resolveWechatCustomer(admin: any, raw: WechatIdentity): Pr
   }
 
   // 仅承认有效（未被后台停用/解绑）的永久绑定
-  const list = ((rows ?? []) as any[]).filter((r) => (r.status ?? "active") === "active");
+  let list = ((rows ?? []) as any[]).filter((r) => (r.status ?? "active") === "active");
+
+  // The notification admin already performs the guarded group-name -> customer-code
+  // match and locks it to the immutable WeCom chat_id. Reuse that verified binding
+  // here instead of trusting a mutable group name supplied by an AI request.
+  if (!list.length && chatId) {
+    const { data: notifyBinding } = await admin
+      .from("wecom_notify_bindings")
+      .select("customer_code,chat_id")
+      .eq("chat_id", chatId)
+      .maybeSingle();
+    if (notifyBinding?.customer_code) {
+      const { data: notifyProfile } = await admin
+        .from("profiles")
+        .select("id,customer_code")
+        .eq("customer_code", notifyBinding.customer_code)
+        .maybeSingle();
+      if (notifyProfile?.id) {
+        const row = {
+          channel_type: "wecom_group",
+          chat_id: chatId,
+          customer_code: String(notifyProfile.customer_code),
+          user_id: String(notifyProfile.id),
+          display_group_name: clean(raw.group_name),
+          binding_source: "chat_id",
+          verified: true,
+          status: "active",
+        };
+        const { data: created } = await admin
+          .from("wechat_identity_bindings")
+          .upsert(row, { onConflict: "chat_id" })
+          .select("id,channel_type,visitor_biz_id,external_userid,chat_id,customer_code,user_id,binding_source,verified,status")
+          .single();
+        if (created) list = [created];
+      }
+    }
+  }
   if (!list.length) {
     return {
       ...base,
