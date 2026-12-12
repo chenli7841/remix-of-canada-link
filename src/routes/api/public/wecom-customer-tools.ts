@@ -140,6 +140,30 @@ async function invoke(request: Request) {
   }
   if (["query_my_package", "get_my_order"].includes(action)) {
     const result = await findOwnedPackage(admin, customer.user_id, body.tracking_number ?? body.order_number);
+    if (result && !result.found && result.code) {
+      const { data: detained } = await admin.from("detained_packages")
+        .select("domestic_tracking_no,status,created_at,released_at,note")
+        .eq("domestic_tracking_no", result.code)
+        .order("created_at", { ascending: false })
+        .limit(1);
+      const record = detained?.[0];
+      if (record) {
+        return json({
+          ok: true,
+          result_code: "detained",
+          package: {
+            ...result,
+            found: true,
+            record_kind: "detained",
+            detained_status: record.status,
+            detained_at: record.created_at,
+            released_at: record.released_at,
+            note: record.note,
+            message: record.released_at ? "该单号曾滞留，现已释放" : "该单号当前处于滞留中",
+          },
+        });
+      }
+    }
     return json({ ok: Boolean(result?.found), result_code: result?.found ? "found" : "not_found", package: result });
   }
   if (action === "list_my_batches") {
